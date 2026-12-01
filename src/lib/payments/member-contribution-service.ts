@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, lte, sql } from 'drizzle-orm'
 
 import { currentPeriodKey } from '../admin/report'
 import { getLatestSuccessfulMembershipRun, GNOSIS_CHAIN_ID } from '../dao/membership'
@@ -6,19 +6,29 @@ import { getDatabase } from '../db/client'
 import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionEvents, users, walletLinks } from '../db/schema'
 import { canonicalSha256 } from '../immutable/canonical'
 import { contributionAmount, parseMemberContributionEvent, projectContributionStatus } from './member-contribution-contract'
+import { hasUnresolvedLiveInvoice, hasWxDaiReservation, lockMemberAllowance } from './monthly-allowance'
 
 export class MemberContributionError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
 }
 
-export function memberContributionEnabled(): boolean {
+export function memberContributionMode(): 'disabled' | 'shopify_test' | 'shopify_live' {
   const mode = process.env.MEMBER_CONTRIBUTION_MODE ?? 'disabled'
-  if (!['disabled', 'shopify_test'].includes(mode)) throw new MemberContributionError('Live member contribution checkout is unavailable.', 503)
-  return mode === 'shopify_test'
+  if (!['disabled', 'shopify_test', 'shopify_live'].includes(mode)) throw new MemberContributionError('Invalid contribution mode.', 503)
+  return mode as 'disabled' | 'shopify_test' | 'shopify_live'
+}
+export function memberContributionEnabled() { return memberContributionMode() !== 'disabled' }
+
+function creationEnvironment(): 'shopify_test' | 'shopify_live' {
+  const mode = memberContributionMode()
+  if (mode === 'disabled') throw new MemberContributionError('Card contribution pilot is disabled.', 503)
+  if (mode === 'shopify_live' && (process.env.MEMBER_CONTRIBUTION_LIVE_ENABLED !== 'true' || !process.env.MEMBER_CONTRIBUTION_LIVE_POLICY_VERSION)) {
+    throw new MemberContributionError('Live member contribution policy is not enabled.', 503)
+  }
+  return mode
 }
 
 function commerceConfiguration() {
-  if (!memberContributionEnabled()) throw new MemberContributionError('Card contribution pilot is disabled.', 503)
   const base = process.env.COMMERCE_BASE_URL
   const key = process.env.COMMERCE_CONTRIBUTION_CHECKOUT_KEY
   const shop = process.env.COMMERCE_SHOP_DOMAIN
@@ -60,6 +70,7 @@ export async function requireCanonicalContributionMember(userId: string) {
 }
 
 export async function beginTestMemberContribution(userId: string, requestedAmount: unknown) {
+  const environment = creationEnvironment()
   const config = commerceConfiguration()
   let amount: number
   try { amount = contributionAmount(requestedAmount) } catch (error) {
@@ -72,17 +83,27 @@ export async function beginTestMemberContribution(userId: string, requestedAmoun
   const periodKey = currentPeriodKey()
   const planKey = `member_share_${amount}`
   const checkout = await database.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}), hashtext(${periodKey}))`)
+    await lockMemberAllowance(tx, userId, periodKey)
+    await tx.update(memberContributionCheckouts).set({ status: 'needs_review', errorCode: 'CHECKOUT_PREPARATION_STALE', updatedAt: new Date() })
+      .where(and(eq(memberContributionCheckouts.userId, userId), eq(memberContributionCheckouts.status, 'creating'),
+        lte(memberContributionCheckouts.createdAt, new Date(Date.now() - 15 * 60_000))))
     const [existing] = await tx.select().from(memberContributionCheckouts)
-      .where(and(eq(memberContributionCheckouts.userId, userId), eq(memberContributionCheckouts.periodKey, periodKey))).limit(1)
+      .where(and(eq(memberContributionCheckouts.userId, userId), eq(memberContributionCheckouts.periodKey, periodKey), eq(memberContributionCheckouts.environment, environment))).limit(1)
     if (existing) {
       if (existing.amountMinor !== amount * 100) throw new MemberContributionError('A different monthly test checkout already exists.', 409)
       return existing
     }
+    if (environment === 'shopify_live' && await hasUnresolvedLiveInvoice(tx, userId)) {
+      throw new MemberContributionError('An unresolved Shopify invoice needs review before another contribution.', 409)
+    }
+    if (environment === 'shopify_live' && await hasWxDaiReservation(tx, userId, periodKey)) {
+      throw new MemberContributionError('A wxDAI payment or intent already reserves this month.', 409)
+    }
     const [created] = await tx.insert(memberContributionCheckouts).values({
       userId, portalIssuer: process.env.PORTAL_LAUNCH_ISSUER ?? 'https://portal.raidguild.org',
       portalUserId: user.portalUserId, walletLinkId: member.walletId, membershipRunId: member.runId,
-      periodKey, planKey, amountMinor: amount * 100,
+      periodKey, planKey, amountMinor: amount * 100, environment,
+      policyVersion: environment === 'shopify_live' ? process.env.MEMBER_CONTRIBUTION_LIVE_POLICY_VERSION : null,
       authorizationExpiresAt: new Date(Date.now() + 10 * 60_000),
     }).returning()
     return created
@@ -91,7 +112,8 @@ export async function beginTestMemberContribution(userId: string, requestedAmoun
   // An unknown Shopify draft-create outcome stays held for review. Repeated
   // requests reuse the same authorization; Commerce is independently idempotent.
   const request = {
-    schemaVersion: 1, authorizationId: checkout.id, environment: 'shopify_test',
+    schemaVersion: 1, authorizationId: checkout.id, environment,
+    policyVersion: checkout.policyVersion,
     portalIssuer: checkout.portalIssuer, portalUserId: checkout.portalUserId,
     planKey: checkout.planKey, periodKey: checkout.periodKey,
     currency: 'USD', amountMinor: checkout.amountMinor,
@@ -113,7 +135,7 @@ export async function beginTestMemberContribution(userId: string, requestedAmoun
   if (!response.ok) return holdForReview('COMMERCE_REJECTED')
   let result: { commerceCheckoutId?: string; status?: string; checkoutUrl?: string | null; environment?: string }
   try { result = await response.json() } catch { return holdForReview('COMMERCE_INVALID_RESPONSE') }
-  if (!result || !/^mcc_[0-9a-f-]{36}$/i.test(result.commerceCheckoutId ?? '') || result.environment !== 'shopify_test') {
+  if (!result || !/^mcc_[0-9a-f-]{36}$/i.test(result.commerceCheckoutId ?? '') || result.environment !== environment) {
     return holdForReview('COMMERCE_INVALID_RESPONSE')
   }
   if (result.status === 'creating' && !result.checkoutUrl) {
@@ -140,18 +162,23 @@ export function publicTestCheckout(row: Checkout) {
   return { id: row.id, status: row.status, amountUSD: row.amountMinor / 100, periodKey: row.periodKey,
     checkoutUrl: row.status === 'pending' ? row.checkoutUrl : null, orderId: row.orderId, refundedUSD: row.cumulativeRefundedSubtotalMinor / 100,
     errorCode: row.errorCode,
-    environment: 'shopify_test' as const, notice: 'Shopify test payment only. No live billing, access, or RG shares are credited.' }
+    environment: row.environment, notice: row.environment === 'shopify_live'
+      ? 'Card receipt only. Treasury settlement and share review are pending; no RG shares are issued.'
+      : 'Shopify test payment only. No live billing, access, or RG shares are credited.' }
 }
 
 export async function getTestMemberContributions(userId: string) {
-  if (!memberContributionEnabled()) return []
-  const rows = await getDatabase().select().from(memberContributionCheckouts)
+  const database = getDatabase()
+  await database.update(memberContributionCheckouts).set({ status: 'needs_review', errorCode: 'CHECKOUT_PREPARATION_STALE', updatedAt: new Date() })
+    .where(and(eq(memberContributionCheckouts.userId, userId), eq(memberContributionCheckouts.status, 'creating'),
+      lte(memberContributionCheckouts.createdAt, new Date(Date.now() - 15 * 60_000))))
+  const rows = await database.select().from(memberContributionCheckouts)
     .where(eq(memberContributionCheckouts.userId, userId)).orderBy(desc(memberContributionCheckouts.createdAt)).limit(12)
   return rows.map(publicTestCheckout)
 }
 
 export async function acceptTestMemberContributionEvent(input: unknown) {
-  if (!memberContributionEnabled()) throw new MemberContributionError('Test billing inbox is disabled.', 503)
+  // A disabled creation flag must not stop existing invoices from reconciling.
   let event
   try { event = parseMemberContributionEvent(input) } catch { throw new MemberContributionError('Invalid billing event.', 422) }
   const config = commerceConfiguration()
@@ -166,7 +193,7 @@ export async function acceptTestMemberContributionEvent(input: unknown) {
       return { accepted: true, duplicate: true }
     }
     const [checkout] = await tx.select().from(memberContributionCheckouts).where(eq(memberContributionCheckouts.id, event.authorizationId)).limit(1)
-    if (!checkout || checkout.commerceCheckoutId !== event.commerceCheckoutId) throw new MemberContributionError('Unknown or mismatched test checkout.', 409)
+    if (!checkout || checkout.commerceCheckoutId !== event.commerceCheckoutId || checkout.environment !== event.environment) throw new MemberContributionError('Unknown or mismatched checkout environment.', 409)
     if (checkout.orderId && checkout.orderId !== event.orderId) throw new MemberContributionError('Conflicting Shopify order.', 409)
     if (event.cumulativeRefundedSubtotalMinor < checkout.cumulativeRefundedSubtotalMinor) throw new MemberContributionError('Refund evidence regressed.', 409)
     if (event.cumulativeRefundedTaxMinor < checkout.cumulativeRefundedTaxMinor) throw new MemberContributionError('Refund tax evidence regressed.', 409)

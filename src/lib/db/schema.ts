@@ -378,6 +378,9 @@ export const memberContributionCheckouts = pgTable(
     periodKey: text('period_key').notNull(),
     planKey: text('plan_key').notNull(),
     amountMinor: integer('amount_minor').notNull(),
+    environment: text('environment').notNull().default('shopify_test'),
+    policyVersion: text('policy_version'),
+    settlementStatus: text('settlement_status').notNull().default('unreconciled'),
     status: text('status').notNull().default('creating'),
     commerceCheckoutId: text('commerce_checkout_id'),
     checkoutUrl: text('checkout_url'),
@@ -392,10 +395,11 @@ export const memberContributionCheckouts = pgTable(
     ...timestamps,
   },
   (table) => [
-    uniqueIndex('member_contribution_checkouts_user_period_unique').on(table.userId, table.periodKey),
+    uniqueIndex('member_contribution_checkouts_user_period_environment_unique').on(table.userId, table.periodKey, table.environment),
     uniqueIndex('member_contribution_checkouts_commerce_unique').on(table.commerceCheckoutId),
     check('member_contribution_checkouts_amount_check', sql`${table.amountMinor} between 2000 and 20000 and ${table.amountMinor} % 2000 = 0`),
     check('member_contribution_checkouts_status_check', sql`${table.status} in ('creating','pending','captured','refunded','disputed','needs_review')`),
+    check('member_contribution_checkouts_environment_check', sql`${table.environment} in ('shopify_test','shopify_live')`),
   ],
 )
 

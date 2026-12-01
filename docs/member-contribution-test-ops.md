@@ -2,7 +2,9 @@
 
 The test pilot is disabled by default. It does not charge a card or confer
 access, billing status, membership, or RG shares. The non-member pass remains
-deferred. Do not set either app to a live card mode.
+deferred. The live checkout code is also disabled by default and requires an
+independent flag and policy version in **both** apps. This document is only a
+test-pilot runbook, not authorization to enable live card collection.
 
 ## Setup order
 
@@ -38,6 +40,22 @@ An idempotent Commerce `creating` response for that authorization is different:
 it means another request is still preparing the invoice. Participation keeps
 the authorization `creating`, returns HTTP 202, and the dashboard polls until
 the first request publishes the pending invoice or an operator investigates.
+If either app still has `creating` after 15 minutes, it changes to
+`needs_review` (`CHECKOUT_PREPARATION_STALE` in Participation or
+`DRAFT_PREPARATION_STALE` in Commerce). This is a durable hold, not a timeout
+release. It does not make a second invoice or permit another wxDAI/card month.
+
+For a stuck checkout, ask the member for the random reference shown beside
+`needs_review` on the dashboard, then locate that Participation authorization
+ID in `member_contribution_checkouts`. Match the Commerce row by
+`authorization_id`; if Commerce has a checkout ID, search Shopify draft order
+notes or the `rg_commerce_checkout_id` custom attribute for that exact ID.
+Check invoice/order payment and refund state in Shopify Admin before any
+manual correction. If the Commerce response was lost, a draft may exist even
+when `shopify_draft_id` is blank. Never clear the hold solely because the
+authorization expired or because no draft ID was persisted. Escalate an
+unknown provider result for independent finance review; do not ask the member
+to retry or pay again.
 
 ## Evidence and safety
 
@@ -58,7 +76,20 @@ the first request publishes the pending invoice or an operator investigates.
   network call; abandoned claims are retried after a two-minute lease, with
   the receiver's event ID providing idempotency. A retry is not permission to
   create a second invoice or economic event.
+- Monitor Commerce `member_contribution_outbox` for `status='needs_review'`
+  and for `status='pending' AND attempts>=8`. Network errors, HTTP 429, and
+  HTTP 5xx retry indefinitely with a capped one-hour backoff. Other HTTP 4xx
+  errors stop automatic delivery for operator review; after correcting the
+  underlying mismatch or credential, an operator must explicitly requeue the
+  same outbox event, never create a new economic event. Alert on either query
+  and on aged `creating`/`needs_review` checkouts; the retry mechanism is not
+  itself an alerting service.
 
-Before any live-card phase, separately approve the merchant terms, gross/net
-settlement policy, refunds and disputes, persistent cross-rail reservations,
-and an issuance validator that recognizes verified *live* card evidence.
+The dormant live path stores environment-scoped receipts and holds an unresolved
+invoice across later months. It does not credit the real payment ledger, grant
+access, or enter issuance. A paid invoice, refund, dispute, or unknown draft
+outcome requires independent operator settlement review. The live Commerce
+worker must keep reconciling held invoices and delivering events even after new
+checkout creation is disabled. Before activation, separately approve merchant
+terms, tax, gross/net settlement policy, refunds and disputes, and a reviewed
+issuance validator for verified *live* card evidence.

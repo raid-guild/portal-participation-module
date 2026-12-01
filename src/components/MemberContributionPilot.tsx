@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react'
 
-type Checkout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string }
+type Checkout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string; environment: string }
 
-export function MemberContributionPilot({ initial }: { initial: Checkout[] }) {
+export function MemberContributionPilot({ initial, creationEnabled }: { initial: Checkout[]; creationEnabled: boolean }) {
   const [items, setItems] = useState(initial)
   const [amountUSD, setAmount] = useState(20)
   const [error, setError] = useState('')
@@ -38,18 +38,20 @@ export function MemberContributionPilot({ initial }: { initial: Checkout[] }) {
     finally { setBusy(false) }
   }
   return <section className="panel" aria-labelledby="contribution-pilot-title">
-    <h2 id="contribution-pilot-title">Member contribution card pilot</h2>
-    <p>Shopify test checkout only. Use the configured test gateway, never a real card. This does not grant access or RG shares.</p>
-    <label>Monthly test amount <select value={amountUSD} onChange={(event) => setAmount(Number(event.target.value))}>
+    <h2 id="contribution-pilot-title">Member card contributions</h2>
+    <p>One-time monthly member contribution. Card receipts do not grant access or automatically issue RG shares. Treasury settlement and share review are separate.</p>
+    {creationEnabled ? <><label>Monthly amount <select value={amountUSD} onChange={(event) => setAmount(Number(event.target.value))}>
       {Array.from({ length: 10 }, (_, i) => (i + 1) * 20).map((amount) => <option key={amount} value={amount}>${amount}</option>)}
     </select></label>{' '}
-    <button type="button" disabled={busy} onClick={start}>{busy ? 'Preparing…' : 'Prepare test checkout'}</button>
+    <button type="button" disabled={busy} onClick={start}>{busy ? 'Preparing…' : 'Prepare checkout'}</button></> : <p>New card checkout is paused. Existing invoices and receipts remain visible.</p>}
     {error ? <p role="alert">{error}</p> : null}
-    <ul>{items.map((item) => <li key={item.id}>{item.periodKey}: ${item.amountUSD} test — {item.status}.{' '}
+    <ul>{items.map((item) => <li key={item.id}>{item.periodKey}: ${item.amountUSD} {item.environment === 'shopify_test' ? 'test' : 'card'} — {item.status}.{' '}
       {item.status === 'creating' ? 'Preparing the invoice. This page will update automatically.' : null}{' '}
       {item.status === 'needs_review' ? 'Do not retry or pay again; contact an admin.' : null}{' '}
-      {item.checkoutUrl ? <a href={item.checkoutUrl} rel="noopener noreferrer">Open Shopify test invoice</a> : null}
+      {item.checkoutUrl ? <a href={item.checkoutUrl} rel="noopener noreferrer">Open Shopify invoice</a> : null}
+      {item.environment === 'shopify_live' ? ' Captured is not treasury-settled; no shares issued.' : ''}
       {item.refundedUSD ? ` Refunded: $${item.refundedUSD}.` : ''}
+      {item.status === 'needs_review' ? ` Reference: ${item.id}.` : ''}
     </li>)}</ul>
   </section>
 }

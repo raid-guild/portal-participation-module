@@ -4,7 +4,7 @@ export type MemberContributionEvent = {
   schemaVersion: 1
   eventId: string
   type: 'capture_verified' | 'refund_verified' | 'dispute_observed'
-  environment: 'shopify_test'
+  environment: 'shopify_test' | 'shopify_live'
   authorizationId: string
   commerceCheckoutId: string
   shopDomain: string
@@ -31,7 +31,7 @@ export function parseMemberContributionEvent(value: unknown): MemberContribution
   const integer = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0
   const string = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 256
   if (event.schemaVersion !== 1 || !['capture_verified', 'refund_verified', 'dispute_observed'].includes(String(event.type)) ||
-    event.environment !== 'shopify_test' || event.currency !== 'USD' ||
+    !['shopify_test', 'shopify_live'].includes(String(event.environment)) || event.currency !== 'USD' ||
     ![event.eventId, event.authorizationId, event.commerceCheckoutId, event.shopDomain, event.orderId].every(string) ||
     ![event.productSubtotalMinor, event.taxMinor, event.cumulativeRefundedSubtotalMinor, event.cumulativeRefundedTaxMinor].every(integer) ||
     Number(event.cumulativeRefundedTaxMinor) > Number(event.taxMinor) ||

@@ -19,7 +19,7 @@ export default async function HomePage() {
     : null
   const paymentHistory = session ? await getPaymentHistory(session.id) : []
   const approvedMetrics = session ? await getApprovedParticipationMetrics(session.id) : null
-  const contributionPilot = session && memberContributionEnabled() ? await getTestMemberContributions(session.id) : null
+  const contributionPilot = session ? await getTestMemberContributions(session.id) : null
 
   return (
     <AppShell>
@@ -36,7 +36,7 @@ export default async function HomePage() {
       />
       {session ? <PaymentHistory items={paymentHistory} /> : null}
       {session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
-      {contributionPilot ? <MemberContributionPilot initial={contributionPilot} /> : null}
+      {contributionPilot && (memberContributionEnabled() || contributionPilot.length > 0) ? <MemberContributionPilot initial={contributionPilot} creationEnabled={memberContributionEnabled()} /> : null}
     </AppShell>
   )
 }

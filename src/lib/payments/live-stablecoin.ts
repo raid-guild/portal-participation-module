@@ -23,6 +23,7 @@ import {
 import type { PaymentPlanKey } from './types'
 import { TransferEvidenceError, verifyDirectWxDaiTransfer } from './verify-transfer'
 import { confirmedEvidenceException, FINALITY_RECHECK_DAYS, FINALITY_RECHECK_INTERVAL_MS } from './finality'
+import { hasLiveContributionForPeriod, hasUnresolvedLiveInvoice, lockMemberAllowance } from './monthly-allowance'
 
 export { validateTransferCall } from './verify-transfer'
 
@@ -72,6 +73,9 @@ export async function createLivePaymentIntent(userId: string, requestedPlanKey: 
   if (session.kind !== 'onchain_transfer') throw new Error('Stablecoin adapter returned an invalid session.')
   const intent = await database.transaction(async (transactionDb) => {
     await lockUserPeriod(transactionDb, userId, periodKey)
+    if (await hasUnresolvedLiveInvoice(transactionDb, userId) || await hasLiveContributionForPeriod(transactionDb, userId, periodKey)) {
+      throw new PaymentValidationError('A card contribution or unresolved Shopify invoice already reserves this member period.', 409)
+    }
     const [alreadyPaid] = await transactionDb.select({ id: payments.id }).from(payments).where(and(
       eq(payments.userId, userId), eq(payments.periodKey, periodKey), eq(payments.status, 'confirmed'),
     )).limit(1)
@@ -253,6 +257,10 @@ export async function reconcilePaymentObservation(observationId: string) {
       await transactionDb.update(paymentObservations).set({ status: 'needs_review', lastError: 'Another payment already covers this period.', updatedAt: now }).where(eq(paymentObservations.id, observation.id))
       return { confirmations: result.confirmations, status: 'needs_review' as const }
     }
+    if (await hasUnresolvedLiveInvoice(transactionDb, intent.userId) || await hasLiveContributionForPeriod(transactionDb, intent.userId, intent.periodKey)) {
+      await transactionDb.update(paymentObservations).set({ status: 'needs_review', lastError: 'A live card checkout reserves this member period.', updatedAt: now }).where(eq(paymentObservations.id, observation.id))
+      return { confirmations: result.confirmations, status: 'needs_review' as const }
+    }
     await transactionDb.insert(payments).values({
       amountAtomic: intent.amountAtomic, amountMinorUnits: intent.amountMinorUnits,
       blockNumber: result.blockNumber, chainId: intent.chainId, confirmedAt: now,
@@ -319,7 +327,7 @@ export async function reconcileDuePayments(limit = 25) {
 }
 
 async function lockUserPeriod(transactionDb: { execute: (query: ReturnType<typeof sql>) => Promise<unknown> }, userId: string, periodKey: string) {
-  await transactionDb.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}), hashtext(${periodKey}))`)
+  await lockMemberAllowance(transactionDb as Parameters<typeof lockMemberAllowance>[0], userId, periodKey)
 }
 
 function configuredTreasury() {
