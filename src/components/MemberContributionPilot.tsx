@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MEMBER_SUBSCRIPTION_SHARE_PRICE_USD, STANDARD_SHARE_PRICE_USD } from '@/lib/domain/participation'
 import { MEMBER_CONTRIBUTION_AMOUNTS } from '@/lib/payments/member-contribution-contract'
 import type { getMonthlyMemberShareCredit } from '@/lib/payments/monthly-share-credit'
+import { monthlyContributionPreview } from '@/lib/payments/monthly-contribution-view'
 import { StatusPill } from './StatusPill'
 
 export type ContributionCheckout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string; environment: string; payableHold: boolean }
@@ -56,8 +57,8 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
   const testItems = items.filter((item) => item.environment === 'shopify_test')
   const openInvoice = liveItems.find((item) => item.payableHold)
   const startedInvoice = openInvoice ?? items.find((item) => item.id === startedId)
-  const estimatedNewEligible = Math.min(amountUSD * 100, monthlyCredit?.remainingMinor ?? 20_000)
-  const estimate = estimatedNewEligible / 250
+  const preview = monthlyContributionPreview(monthlyCredit?.eligibleMinor ?? (confirmedWxdaiAmount ?? 0) * 100, monthlyCredit?.pending ?? [], amountUSD * 100)
+  const hasCapturedCard = preview.awaitingSettlementMinor > 0
   const wxdaiHref = showPrototypeControls
     ? `/payments/mock/stablecoin?amount=${amountUSD}&member=true`
     : `/payments/wxdai?amount=${amountUSD}`
@@ -66,10 +67,12 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
       <div className="section-heading"><h2 id="monthly-contribution-title">Monthly member contribution</h2></div>
       <p className="source-note">{periodKey} · Optional one-time payment</p>
       <div className="monthly-credit" aria-live="polite">
-        <h3>${((monthlyCredit?.eligibleMinor ?? (confirmedWxdaiAmount ?? 0) * 100) / 100).toFixed(2)} / $200 counted toward proposed shares</h3>
-        <progress max={20000} value={monthlyCredit?.eligibleMinor ?? (confirmedWxdaiAmount ?? 0) * 100} aria-label="Eligible member contributions this month" />
-        <p>{monthlyCredit ? `Cleared $${(monthlyCredit.clearedMinor / 100).toFixed(2)} · Remaining eligible $${(monthlyCredit.remainingMinor / 100).toFixed(2)}${monthlyCredit.excessMinor ? ` · Above share cap $${(monthlyCredit.excessMinor / 100).toFixed(2)}` : ''}` : 'Cleared contributions will appear here.'}</p>
-        {monthlyCredit?.pending.length ? <div><h4>Pending, not counted</h4><ul>{monthlyCredit.pending.map((source) => <li key={`${source.rail}:${source.id}`}>${(source.amountMinor / 100).toFixed(2)} · {source.rail === 'shopify' ? 'Card' : 'wxDAI'} · {source.status.replaceAll('_', ' ')}</li>)}</ul></div> : null}
+        <h3>{usd(preview.remainingMinor)} {hasCapturedCard ? 'projected remaining' : 'remaining'} under the $200 share cap</h3>
+        <p><strong>{usd(preview.confirmedMinor)} cleared toward share review</strong>{hasCapturedCard ? <> · <strong>{usd(preview.awaitingSettlementMinor)} paid by card, awaiting settlement</strong></> : null}</p>
+        <progress max={preview.capMinor} value={preview.confirmedMinor} aria-label="Cleared contributions toward the monthly share cap" />
+        {hasCapturedCard ? <p className="fine-print">Projected remaining assumes captured card payments settle this month. If settlement lands later, they count in that later month.</p> : null}
+        {monthlyCredit?.excessMinor ? <p>{usd(monthlyCredit.excessMinor)} cleared above the share cap.</p> : null}
+        {monthlyCredit?.pending.length ? <div><h4>Pending payments</h4><ul>{monthlyCredit.pending.map((source) => <li key={`${source.rail}:${source.id}`}>{usd(source.amountMinor)} · {source.rail === 'shopify' ? 'Card' : 'wxDAI'} · {source.status.replaceAll('_', ' ')}</li>)}</ul></div> : null}
       </div>
       <p>You can contribute more than once this month. Only the first $200 in cleared payments is proposed for shares; card payments count in the UTC month treasury settlement is attested. Contributions do not renew.</p>
       <div className="control-group contribution-amount">
@@ -79,8 +82,9 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
         </select>
       </div>
       <div className="contribution-estimate" aria-live="polite">
-        <h3>{monthlyCredit?.proposedShares ?? ((confirmedWxdaiAmount ?? 0) / MEMBER_SUBSCRIPTION_SHARE_PRICE_USD)} RG proposed so far</h3>
-        <p>{estimatedNewEligible > 0 ? `A further $${amountUSD} could add up to ${estimate} RG at the proposed $${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)} rate.` : 'Further payments this month will not increase proposed shares above the $200 cap.'} Standard price is ${STANDARD_SHARE_PRICE_USD.toFixed(2)}. Actual shares require separate DAO review and approval.</p>
+        <h3>{hasCapturedCard ? preview.projectedShares : preview.confirmedShares} RG {hasCapturedCard ? 'projected for review' : 'estimated from cleared payments'}</h3>
+        {hasCapturedCard ? <p>{preview.confirmedShares} RG based on payments already cleared.</p> : null}
+        <p>{preview.additionalShares > 0 ? `A further $${amountUSD} could add up to ${preview.additionalShares} RG at the proposed $${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)} rate.` : 'Further payments will not increase this month’s estimate if the projected cap is reached.'} Standard price is ${STANDARD_SHARE_PRICE_USD.toFixed(2)}. Actual shares require separate DAO review and approval.</p>
       </div>
       <div className="contribution-methods">
         <article className="contribution-method">
@@ -111,6 +115,10 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
       <ContributionRecords items={testItems} />
     </details> : null}
   </>
+}
+
+function usd(minor: number) {
+  return `$${(minor / 100).toFixed(2)}`
 }
 
 function ContributionRecords({ items }: { items: ContributionCheckout[] }) {
