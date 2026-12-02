@@ -429,7 +429,7 @@ activities into one opaque score in the MVP.
 
 ### Community participation
 
-Start with aggregate signals rather than a payment leaderboard:
+Keep general participation metrics aggregate:
 
 - active subscribers by class;
 - sessions and workshops this period;
@@ -439,7 +439,9 @@ Start with aggregate signals rather than a payment leaderboard:
 - recent public recognitions.
 
 Never expose another person's subscription amount, payment status, invoices, or
-share estimate. Named leaderboards should be deferred and opt-in if introduced.
+share estimate. The separate [member contribution leaderboard](member-leaderboard.md)
+shows name, rank, and this month's combined verified contribution total (up to
+$200) to verified DAO members. It is not a settlement or issuance report.
 
 ## Portal integration findings
 

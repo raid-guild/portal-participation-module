@@ -205,6 +205,9 @@ export async function acceptTestMemberContributionEvent(input: unknown) {
     if (event.cumulativeRefundedTaxMinor < checkout.cumulativeRefundedTaxMinor) throw new MemberContributionError('Refund tax evidence regressed.', 409)
     const status = projectContributionStatus(checkout.status, event, checkout.amountMinor)
     await tx.insert(memberContributionEvents).values({ sourceEventId: event.eventId, checkoutId: checkout.id, eventType: event.type, payload: event, payloadSha256: hash })
+    // Card classification is append-only evidence. Legacy capture and treasury
+    // settlement state (including capturedAt) must remain untouched.
+    if (event.type === 'card_evidence_verified') return { accepted: true, duplicate: false, status: checkout.status }
     await tx.update(memberContributionCheckouts).set({
       status, orderId: event.orderId,
       cumulativeRefundedSubtotalMinor: event.cumulativeRefundedSubtotalMinor,

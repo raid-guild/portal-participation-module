@@ -44,12 +44,11 @@ type ParticipationDashboardProps = {
   confirmedWxdaiAmount?: number
   cardContributions?: { items: ContributionCheckout[]; creationEnabled: boolean }
   monthlyCredit?: Awaited<ReturnType<typeof getMonthlyMemberShareCredit>>
-  hasLeaderboardOptIn?: boolean
   paymentHistory?: ReactNode
   approvedMetrics?: ReactNode
 }
 
-export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, hasLeaderboardOptIn = false, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
+export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
   const [personaKey, setPersonaKey] = useState<MockPersonaKey>('member')
   const [billingStatus, setBillingStatus] = useState<BillingStatus>(initial?.billingStatus ?? 'active')
   const [memberAmount, setMemberAmount] = useState(initial ? initial.amountUSD || 20 : 80)
@@ -187,7 +186,7 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
         onAmountChange={setMemberAmount}
         paymentHistory={paymentHistory}
       />
-      {(isMember || hasLeaderboardOptIn) && !showPrototypeControls ? <p className="leaderboard-link"><a className="text-action" href="/leaderboard">{isMember ? 'View the opt-in member contribution leaderboard' : 'Manage your leaderboard opt-in'} <ArrowRight aria-hidden="true" size={17} /></a></p> : null}
+      {isMember && !showPrototypeControls ? <p className="leaderboard-link"><a className="text-action" href="/leaderboard">View member contributions <ArrowRight aria-hidden="true" size={17} /></a></p> : null}
       {approvedMetrics}
     </main>
   )

@@ -9,7 +9,6 @@ import { getApprovedParticipationMetrics } from '@/lib/metrics/approval'
 import { currentPeriodKey } from '@/lib/admin/report'
 import { getTestMemberContributions, memberContributionEnabled } from '@/lib/payments/member-contribution-service'
 import { getMonthlyMemberShareCredit } from '@/lib/payments/monthly-share-credit'
-import { getOwnLeaderboardOptIn } from '@/lib/leaderboard/service'
 import { redirect } from 'next/navigation'
 
 export default async function HomePage() {
@@ -24,7 +23,6 @@ export default async function HomePage() {
   const contributionPilot = session ? await getTestMemberContributions(session.id) : null
   const periodKey = currentPeriodKey()
   const monthlyCredit = session ? await getMonthlyMemberShareCredit(session.id, periodKey) : null
-  const leaderboardOptIn = session ? await getOwnLeaderboardOptIn(session.id, periodKey) : null
   const confirmedTransfers = paymentHistory.filter((item) => item.periodKey === periodKey && item.status === 'confirmed')
 
   return (
@@ -43,7 +41,6 @@ export default async function HomePage() {
         confirmedWxdaiAmount={confirmedTransfers.length ? confirmedTransfers.reduce((total, item) => total + item.amountMinorUnits, 0) / 100 : undefined}
         cardContributions={contributionPilot ? { items: contributionPilot, creationEnabled: memberContributionEnabled() } : undefined}
         monthlyCredit={monthlyCredit ?? undefined}
-        hasLeaderboardOptIn={Boolean(leaderboardOptIn)}
         paymentHistory={session ? <PaymentHistory items={paymentHistory} /> : null}
         approvedMetrics={session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
       />

@@ -3,7 +3,7 @@ export const MEMBER_CONTRIBUTION_AMOUNTS = [20, 40, 60, 80, 100, 120, 140, 160, 
 export type MemberContributionEvent = {
   schemaVersion: 1
   eventId: string
-  type: 'capture_verified' | 'refund_verified' | 'dispute_observed'
+  type: 'capture_verified' | 'refund_verified' | 'dispute_observed' | 'card_evidence_verified'
   environment: 'shopify_test' | 'shopify_live'
   authorizationId: string
   commerceCheckoutId: string
@@ -16,6 +16,9 @@ export type MemberContributionEvent = {
   cumulativeRefundedTaxMinor: number
   occurredAt: string
   verifiedAt: string
+  cardCaptureVerified?: boolean
+  capturedAt?: string
+  cardEvidenceHeld?: true
 }
 
 export function contributionAmount(value: unknown): number {
@@ -30,13 +33,18 @@ export function parseMemberContributionEvent(value: unknown): MemberContribution
   const event = value as Record<string, unknown>
   const integer = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0
   const string = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 256
-  if (event.schemaVersion !== 1 || !['capture_verified', 'refund_verified', 'dispute_observed'].includes(String(event.type)) ||
+  if (event.schemaVersion !== 1 || !['capture_verified', 'refund_verified', 'dispute_observed', 'card_evidence_verified'].includes(String(event.type)) ||
     !['shopify_test', 'shopify_live'].includes(String(event.environment)) || event.currency !== 'USD' ||
     ![event.eventId, event.authorizationId, event.commerceCheckoutId, event.shopDomain, event.orderId].every(string) ||
     ![event.productSubtotalMinor, event.taxMinor, event.cumulativeRefundedSubtotalMinor, event.cumulativeRefundedTaxMinor].every(integer) ||
     Number(event.cumulativeRefundedTaxMinor) > Number(event.taxMinor) ||
     !string(event.occurredAt) || !string(event.verifiedAt) ||
-    Number.isNaN(Date.parse(String(event.occurredAt))) || Number.isNaN(Date.parse(String(event.verifiedAt)))) {
+    Number.isNaN(Date.parse(String(event.occurredAt))) || Number.isNaN(Date.parse(String(event.verifiedAt))) ||
+    (event.type === 'card_evidence_verified' && (event.environment !== 'shopify_live' || typeof event.cardCaptureVerified !== 'boolean' ||
+      typeof event.capturedAt !== 'string' || Number.isNaN(Date.parse(event.capturedAt)) ||
+      new Date(event.capturedAt).toISOString() !== event.capturedAt ||
+      (event.cardEvidenceHeld !== undefined && (event.cardEvidenceHeld !== true || event.cardCaptureVerified !== false)))) ||
+    (event.type !== 'card_evidence_verified' && (event.cardCaptureVerified !== undefined || event.capturedAt !== undefined || event.cardEvidenceHeld !== undefined))) {
     throw new Error('Invalid billing event.')
   }
   return event as MemberContributionEvent

@@ -121,11 +121,6 @@ input[type='range'] { accent-color: var(--coral); margin: 12px 0 23px; width: 10
 .leaderboard-intro p { color: var(--muted); margin: 0; }
 .leaderboard-page .section-card { margin: 18px 0; }
 .leaderboard-page .section-card h2 { font-family: var(--display); font-size: 34px; font-weight: 400; margin: 0 0 12px; }
-.leaderboard-consent__form { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-.leaderboard-consent__form label { width: 100%; }
-.leaderboard-consent__form input { background: var(--paper); border: 1px solid var(--ink); min-width: 230px; padding: 9px 12px; }
-.leaderboard-consent button { background: var(--coral); border: 1px solid var(--ink); color: #fff; cursor: pointer; padding: 9px 14px; }
-.leaderboard-consent button:disabled { cursor: wait; opacity: .6; }
 .leaderboard-board ol { list-style: none; margin: 25px 0 0; padding: 0; }
 .leaderboard-board li { align-items: center; border-top: 1px solid var(--line); display: grid; gap: 15px; grid-template-columns: 44px 1fr auto; padding: 14px 0; }
 .leaderboard-board li span { font-family: var(--mono); }
