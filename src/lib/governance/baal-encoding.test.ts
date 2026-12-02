@@ -50,9 +50,14 @@ describe('Baal proposal encoding from frozen content', () => {
 
   it('never changes mint calldata based on participation metrics and hashes exact bytes', () => {
     const encoded = encodeBaalMintProposal(payload, 1, hash)
-    const withMetrics = { ...payload, prismMetrics: [{ score: 999, wallet: recipient }] } as IssuancePayload
+    const withMetrics = { ...payload, prismMetrics: [{ score: 999, wallet: recipient }] } as unknown as IssuancePayload
     expect(encodeBaalMintProposal(withMetrics, 1, hash).submitCalldata).toBe(encoded.submitCalldata)
     expect(() => verifyEncodedProposal({ ...encoded, submitCalldataHash: `0x${'00'.repeat(32)}` }, payload, 1, hash)).toThrow('hash mismatch')
     expect(canonicalSha256({ encoded })).not.toBe(canonicalSha256({ encoded: { ...encoded, submitCalldataHash: `0x${'00'.repeat(32)}` } }))
+  })
+
+  it('fails closed for capped mixed-rail review v2', () => {
+    const v2 = { ...payload, schemaVersion: 2, creditSources: [] } as unknown as IssuancePayload
+    expect(() => encodeBaalMintProposal(v2, 1, hash)).toThrow('v2')
   })
 })

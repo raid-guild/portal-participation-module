@@ -120,6 +120,13 @@
       "when": 1796155479095,
       "tag": "0016_parallel_cloak",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796241600000,
+      "tag": "0017_monthly_contributions",
+      "breakpoints": true
     }
   ]
 }

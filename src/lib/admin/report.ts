@@ -1,9 +1,10 @@
-import { and, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { formatUnits } from 'viem'
 
 import { getLatestSuccessfulMembershipRun } from '../dao/membership'
 import { getDatabase } from '../db/client'
-import { daoMembershipSnapshots, payments, users, walletLinks } from '../db/schema'
+import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionSettlements, paymentObservations, payments, users, walletLinks } from '../db/schema'
+import { projectMonthlyShareCredit, type ClearedSource } from '../payments/monthly-share-credit'
 
 export const DISCOUNTED_SHARE_PRICE_MINOR_UNITS = 250
 export const MAX_MEMBER_PAYMENT_MINOR_UNITS = 20_000
@@ -20,13 +21,15 @@ export async function getAdminParticipationReport(now = new Date()) {
   const database = getDatabase()
   const periodKey = currentPeriodKey(now)
   const run = await getLatestSuccessfulMembershipRun()
-  const [allUsers, activeWallets, confirmedPayments, snapshots] = await Promise.all([
+  const [allUsers, activeWallets, confirmedPayments, cardSettlements, liveCheckouts, snapshots] = await Promise.all([
     database.select().from(users),
     database.select().from(walletLinks).where(and(eq(walletLinks.chainId, 100), isNull(walletLinks.revokedAt), isNotNull(walletLinks.verifiedAt))),
     database
       .select()
       .from(payments)
-      .where(and(eq(payments.periodKey, periodKey), eq(payments.status, 'confirmed'))),
+      .where(and(eq(payments.status, 'confirmed'), eq(payments.rail, 'stablecoin_direct'))),
+    database.select().from(memberContributionSettlements),
+    database.select().from(memberContributionCheckouts).where(eq(memberContributionCheckouts.environment, 'shopify_live')),
     run
       ? database
           .select()
@@ -34,23 +37,40 @@ export async function getAdminParticipationReport(now = new Date()) {
           .where(eq(daoMembershipSnapshots.runId, run.id))
       : Promise.resolve([]),
   ])
+  const intentIds = confirmedPayments.map((payment) => payment.intentId).filter((id): id is string => Boolean(id))
+  const observations = intentIds.length ? await database.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)) : []
+  const observationByIntent = new Map(observations.map((observation) => [observation.intentId, observation]))
+  const checkoutById = new Map(liveCheckouts.map((checkout) => [checkout.id, checkout]))
+  const clearedByUser = new Map<string, ClearedSource[]>()
+  const addSource = (userId: string, source: ClearedSource) => clearedByUser.set(userId, [...(clearedByUser.get(userId) ?? []), source])
+  for (const payment of confirmedPayments) {
+    const observation = payment.intentId ? observationByIntent.get(payment.intentId) : undefined
+    if (!payment.planKey.startsWith('member_share_') || payment.provider !== 'gnosis-wxdai-direct' || payment.chainId !== 100 || !payment.transactionHash ||
+      observation?.status !== 'confirmed' || !observation.minedAt || observation.transactionHash.toLowerCase() !== payment.transactionHash.toLowerCase()) continue
+    addSource(payment.userId, { id: payment.id, rail: 'wxdai', amountMinor: payment.amountMinorUnits,
+      clearedAt: observation.minedAt.toISOString(), evidence: payment.transactionHash })
+  }
+  for (const settlement of cardSettlements) {
+    const checkout = checkoutById.get(settlement.checkoutId)
+    if (!checkout || !checkout.planKey.startsWith('member_share_') || checkout.status !== 'captured' || checkout.orderId !== settlement.orderId ||
+      checkout.amountMinor !== settlement.amountMinor || checkout.cumulativeRefundedSubtotalMinor !== 0) continue
+    addSource(settlement.userId, { id: settlement.id, rail: 'shopify', amountMinor: settlement.amountMinor,
+      clearedAt: settlement.settledAt.toISOString(), evidence: settlement.captureEventSha256 })
+  }
 
   const rows = allUsers.map((user) => {
     const userWallets = activeWallets.filter((wallet) => wallet.userId === user.id)
     const userSnapshots = snapshots.filter((snapshot) => snapshot.userId === user.id && userWallets.some((wallet) => wallet.id === snapshot.walletLinkId && wallet.address.toLowerCase() === snapshot.walletAddress.toLowerCase()))
-    const userPayments = confirmedPayments.filter(
-      (payment) => payment.userId === user.id && payment.planKey.startsWith('member_share_'),
-    )
-    const amountMinorUnits = userPayments.reduce((sum, payment) => sum + payment.amountMinorUnits, 0)
+    const credit = projectMonthlyShareCredit(periodKey, clearedByUser.get(user.id) ?? [], [])
+    const amountMinorUnits = credit.clearedMinor
     const eligibleSnapshot = userSnapshots.find((snapshot) => snapshot.eligible && BigInt(snapshot.shareBalanceRaw) >= 100n * 10n ** 18n)
     const largestBalance = userSnapshots.reduce(
       (largest, snapshot) => BigInt(snapshot.shareBalanceRaw) > largest ? BigInt(snapshot.shareBalanceRaw) : largest,
       0n,
     )
     const isMember = Boolean(eligibleSnapshot)
-    const paymentExceedsCap = amountMinorUnits > MAX_MEMBER_PAYMENT_MINOR_UNITS
-    const shares = isMember && amountMinorUnits > 0 && !paymentExceedsCap
-      ? subscriptionShares(amountMinorUnits)
+    const shares = isMember && credit.eligibleMinor > 0
+      ? subscriptionShares(credit.eligibleMinor)
       : 0
     const status = !userWallets.length
       ? 'No verified wallet'
@@ -58,14 +78,14 @@ export async function getAdminParticipationReport(now = new Date()) {
         ? 'Needs chain refresh'
         : !isMember
           ? 'Below 100 RG'
-          : paymentExceedsCap
-            ? 'Payment exceeds $200 cap'
-            : amountMinorUnits === 0
+          : amountMinorUnits === 0
             ? 'No confirmed payment'
             : 'Ready for review'
 
     return {
       amountMinorUnits,
+      shareEligibleMinorUnits: credit.eligibleMinor,
+      aboveCapMinorUnits: credit.excessMinor,
       balance: formatUnits(largestBalance, run?.tokenDecimals ?? 18),
       displayName: user.displayName ?? user.email ?? user.portalUserId,
       isMember,
@@ -77,7 +97,7 @@ export async function getAdminParticipationReport(now = new Date()) {
   })
 
   return {
-    activePayments: new Set(confirmedPayments.map((payment) => payment.userId)).size,
+    activePayments: rows.filter((row) => row.amountMinorUnits > 0).length,
     exceptions: rows.filter((row) => row.status !== 'Ready for review').length,
     periodKey,
     rows,

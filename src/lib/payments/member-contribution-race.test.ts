@@ -59,9 +59,10 @@ describe('concurrent idempotent contribution checkout', () => {
       .mockResolvedValueOnce(Response.json({ commerceCheckoutId: commerceId, status: 'creating', checkoutUrl: null, environment: 'shopify_test' }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const first = beginTestMemberContribution('user-1', 20)
+    const requestId = '10ce9c93-d345-42ee-a9b6-526f42793778'
+    const first = beginTestMemberContribution('user-1', 20, requestId)
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-    const second = await beginTestMemberContribution('user-1', 20)
+    const second = await beginTestMemberContribution('user-1', 20, requestId)
     expect(second.status).toBe('creating')
     expect(second.checkoutUrl).toBeNull()
     expect(fixture.checkout?.status).toBe('creating')

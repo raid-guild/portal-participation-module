@@ -130,17 +130,17 @@ export default async function AdminPage({
           </p>
           <div className="table-scroll">
             <table>
-              <thead><tr><th>Participant</th><th>Verified wallet</th><th>RG balance</th><th>Paid</th><th>Shares</th><th>Status</th></tr></thead>
+              <thead><tr><th>Participant</th><th>Verified wallet</th><th>RG balance</th><th>Cleared</th><th>Share eligible</th><th>Above cap</th><th>Shares</th><th>Status</th></tr></thead>
               <tbody>
                 {report.rows.map((row) => (
                   <tr key={row.portalUserId}>
                     <td>{row.displayName}</td>
                     <td className="mono-cell">{row.wallets[0] ? `${row.wallets[0].slice(0, 8)}…${row.wallets[0].slice(-6)}` : '—'}</td>
-                    <td>{row.balance} RG</td><td>{money(row.amountMinorUnits)}</td><td>{row.shares}</td>
+                    <td>{row.balance} RG</td><td>{money(row.amountMinorUnits)}</td><td>{money(row.shareEligibleMinorUnits)}</td><td>{money(row.aboveCapMinorUnits)}</td><td>{row.shares}</td>
                     <td><StatusPill tone={row.status === 'Ready for review' ? 'good' : 'warning'}>{row.status}</StatusPill></td>
                   </tr>
                 ))}
-                {!report.rows.length ? <tr><td colSpan={6}>No Portal-linked participants yet.</td></tr> : null}
+                {!report.rows.length ? <tr><td colSpan={8}>No Portal-linked participants yet.</td></tr> : null}
               </tbody>
             </table>
           </div>

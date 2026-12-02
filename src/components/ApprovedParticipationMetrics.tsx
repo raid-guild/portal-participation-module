@@ -7,7 +7,7 @@ type ApprovedMetrics = NonNullable<Awaited<ReturnType<typeof getApprovedParticip
 export function ApprovedParticipationMetrics({ metrics }: { metrics: ApprovedMetrics | null }) {
   if (!metrics) return null
   return <section className="section-card">
-    <div className="section-heading"><div><span className="eyebrow">Approved Prism evidence</span><h2>Your participation metrics</h2></div><Activity size={24} /></div>
+    <div className="section-heading"><h2>Your participation metrics</h2><Activity size={24} /></div>
     <p className="source-note">{metrics.snapshotKey} · cycle {metrics.cycleKey} · generated {new Date(metrics.generatedAt).toLocaleString()} · approved {new Date(metrics.approvedAt).toLocaleString()}</p>
     <p>Engagement {metrics.engagementScore} · stewardship {metrics.stewardshipScore} · contribution {metrics.contributionScore} · total {metrics.totalScore}</p>
     <p className="fine-print">These are approved participation signals only. They do not change your access, billing, DAO membership, or share eligibility.</p>

@@ -62,6 +62,7 @@ async function readySnapshot(snapshotId: string) {
   const review = await getIssuanceReview(snapshotId)
   const { snapshot, decisions, stale, latest } = review
   const payload = snapshot.payload as IssuancePayload
+  if (payload.schemaVersion !== 1) throw new GovernancePreparationError('Capped mixed-rail review v2 cannot produce a mint proposal until source-allocation validation is deployed.')
   if (issuancePayloadHash(payload) !== snapshot.payloadSha256) throw new GovernancePreparationError('Frozen issuance content hash is invalid.')
   if (!latest || stale || payload.blockers.length || payload.included.length === 0) throw new GovernancePreparationError('Frozen issuance review is stale, superseded, or blocked.')
   if (!decisions.some((decision) => decision.decision === 'approved' && decision.payloadSha256 === snapshot.payloadSha256)) {

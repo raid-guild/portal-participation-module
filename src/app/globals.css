@@ -62,7 +62,7 @@ select { background: var(--paper); border: 1px solid var(--ink); border-radius: 
 .summary-card { background: var(--paper); border: 1px solid var(--ink); margin-right: -1px; min-height: 205px; padding: 24px; }
 .summary-card--dark { background: var(--deep); color: var(--parchment); }
 .summary-card--highlight { background: var(--lime); display: flex; flex-direction: column; }
-.summary-card h2 { font-family: var(--display); font-size: 34px; font-weight: 400; line-height: 1.08; margin: 24px 0 10px; }
+.summary-card h2 { font-family: var(--display); font-size: 34px; font-weight: 400; line-height: 1.08; margin: 0 0 10px; }
 .summary-card p { margin: 24px 0 0; }
 .summary-card__main { align-items: start; display: flex; gap: 16px; justify-content: space-between; }
 .text-action { align-items: center; align-self: start; background: none; border: 0; border-bottom: 1px solid var(--ink); color: var(--ink); cursor: pointer; display: flex; gap: 8px; margin-top: auto; padding: 0 0 3px; }
@@ -114,6 +114,15 @@ input[type='range'] { accent-color: var(--coral); margin: 12px 0 23px; width: 10
 .billing-callout span { display: grid; }
 .billing-callout small { color: var(--cyan); }
 .contribution-section { margin-top: 60px; }
+.monthly-credit { border: 1px solid var(--line); background: var(--cyan); padding: 20px; margin: 18px 0; }
+.monthly-credit h3 { font-family: var(--display); font-size: clamp(24px, 3vw, 36px); font-weight: 400; margin: 0 0 12px; }
+.monthly-credit progress { width: 100%; height: 14px; accent-color: var(--coral); }
+.monthly-credit p { margin: 10px 0; }
+.monthly-credit h4 { margin-bottom: 4px; }
+.monthly-credit ul { margin: 0; padding-left: 20px; }
+.contribution-estimate { background: var(--cyan); border: 1px solid var(--line); margin: 18px 0; padding: 18px 20px; }
+.contribution-estimate h3 { font-family: var(--display); font-size: 28px; font-weight: 400; margin: 6px 0; }
+.contribution-estimate p { margin: 0; max-width: 70ch; }
 .contribution-history { margin-top: 22px; }
 .contribution-amount { margin: 24px 0 18px; max-width: 220px; }
 .contribution-methods { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); margin-top: 18px; }

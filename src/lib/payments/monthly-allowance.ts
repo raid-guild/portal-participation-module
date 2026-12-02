@@ -12,12 +12,20 @@ export async function lockMemberAllowance(tx: Transaction, userId: string, perio
 }
 
 export async function hasUnresolvedLiveInvoice(tx: Transaction, userId: string) {
-  const [row] = await tx.select({ id: memberContributionCheckouts.id }).from(memberContributionCheckouts).where(and(
+  const rows = await tx.select({ status: memberContributionCheckouts.status, orderId: memberContributionCheckouts.orderId,
+    capturedAt: memberContributionCheckouts.capturedAt }).from(memberContributionCheckouts).where(and(
     eq(memberContributionCheckouts.userId, userId),
     eq(memberContributionCheckouts.environment, 'shopify_live'),
     inArray(memberContributionCheckouts.status, ['creating', 'pending', 'needs_review', 'disputed']),
-  )).limit(1)
-  return Boolean(row)
+  ))
+  return rows.some(isPayableLiveInvoiceHold)
+}
+
+export function isPayableLiveInvoiceHold(row: { status: string; orderId: string | null; capturedAt: Date | null }) {
+  // An already captured order cannot still be paid on its invoice. A review
+  // state without capture evidence may represent an unknown payable draft.
+  return row.status === 'creating' || row.status === 'pending' ||
+    (['needs_review', 'disputed'].includes(row.status) && (!row.orderId || !row.capturedAt))
 }
 
 export async function hasLiveContributionForPeriod(tx: Transaction, userId: string, periodKey: string) {

@@ -23,7 +23,7 @@ import {
 import type { PaymentPlanKey } from './types'
 import { TransferEvidenceError, verifyDirectWxDaiTransfer } from './verify-transfer'
 import { confirmedEvidenceException, FINALITY_RECHECK_DAYS, FINALITY_RECHECK_INTERVAL_MS } from './finality'
-import { hasLiveContributionForPeriod, hasUnresolvedLiveInvoice, lockMemberAllowance } from './monthly-allowance'
+import { lockMemberAllowance } from './monthly-allowance'
 
 export { validateTransferCall } from './verify-transfer'
 
@@ -73,13 +73,6 @@ export async function createLivePaymentIntent(userId: string, requestedPlanKey: 
   if (session.kind !== 'onchain_transfer') throw new Error('Stablecoin adapter returned an invalid session.')
   const intent = await database.transaction(async (transactionDb) => {
     await lockUserPeriod(transactionDb, userId, periodKey)
-    if (await hasUnresolvedLiveInvoice(transactionDb, userId) || await hasLiveContributionForPeriod(transactionDb, userId, periodKey)) {
-      throw new PaymentValidationError('A card contribution or unresolved Shopify invoice already reserves this member period.', 409)
-    }
-    const [alreadyPaid] = await transactionDb.select({ id: payments.id }).from(payments).where(and(
-      eq(payments.userId, userId), eq(payments.periodKey, periodKey), eq(payments.status, 'confirmed'),
-    )).limit(1)
-    if (alreadyPaid) throw new PaymentValidationError('This participation period is already paid.', 409)
     const [active] = await transactionDb.select().from(paymentIntents).where(and(
       eq(paymentIntents.userId, userId), eq(paymentIntents.periodKey, periodKey),
       inArray(paymentIntents.status, ['pending', 'observed']),
@@ -249,17 +242,6 @@ export async function reconcilePaymentObservation(observationId: string) {
         updatedAt: now,
       }).where(eq(paymentObservations.id, observation.id))
       return { confirmations: result.confirmations, status: 'confirmed' as const }
-    }
-    const [other] = await transactionDb.select().from(payments).where(and(
-      eq(payments.userId, intent.userId), eq(payments.periodKey, intent.periodKey), eq(payments.status, 'confirmed'),
-    )).limit(1)
-    if (other) {
-      await transactionDb.update(paymentObservations).set({ status: 'needs_review', lastError: 'Another payment already covers this period.', updatedAt: now }).where(eq(paymentObservations.id, observation.id))
-      return { confirmations: result.confirmations, status: 'needs_review' as const }
-    }
-    if (await hasUnresolvedLiveInvoice(transactionDb, intent.userId) || await hasLiveContributionForPeriod(transactionDb, intent.userId, intent.periodKey)) {
-      await transactionDb.update(paymentObservations).set({ status: 'needs_review', lastError: 'A live card checkout reserves this member period.', updatedAt: now }).where(eq(paymentObservations.id, observation.id))
-      return { confirmations: result.confirmations, status: 'needs_review' as const }
     }
     await transactionDb.insert(payments).values({
       amountAtomic: intent.amountAtomic, amountMinorUnits: intent.amountMinorUnits,

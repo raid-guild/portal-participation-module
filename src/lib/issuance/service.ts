@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { getAddress } from 'viem'
 
 import { getMembershipConfig } from '../dao/membership'
@@ -6,9 +6,10 @@ import { getDatabase } from '../db/client'
 import {
   appRoleAssignments, auditEvents, daoMembershipRuns, daoMembershipSnapshots,
   issuanceReviewDecisions, issuanceReviewSnapshots, issuanceReviewSources,
-  payments, walletLinks,
+  memberContributionCheckouts, memberContributionSettlements, paymentObservations, payments, walletLinks,
 } from '../db/schema'
-import { buildIssuancePayload, getIssuancePolicy, issuancePayloadHash, issuanceSourceManifest, periodCutoff, type IssuanceInput, type IssuancePayload } from './build'
+import { canonicalSha256 } from '../immutable/canonical'
+import { buildIssuancePayloadV2, getIssuancePolicy, issuancePayloadHash, issuanceSourceManifest, periodCutoff, type IssuanceInput, type IssuancePayload, type IssuanceCreditSource } from './build'
 
 export class IssuanceReviewError extends Error {
   constructor(message: string, readonly status = 409) { super(message) }
@@ -45,11 +46,48 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
   if (run.chainId !== 100 || getAddress(run.daoAddress) !== chainConfig.daoAddress || getAddress(run.sharesTokenAddress) !== chainConfig.sharesTokenAddress) {
     throw new IssuanceReviewError('Membership run does not match the configured RaidGuild DAO and shares token.')
   }
-  const [periodPayments, snapshots, wallets] = await Promise.all([
-    transaction.select().from(payments).where(eq(payments.periodKey, periodKey)),
+  const [allPayments, settlements, checkouts, snapshots, wallets] = await Promise.all([
+    transaction.select().from(payments),
+    transaction.select().from(memberContributionSettlements),
+    transaction.select().from(memberContributionCheckouts).where(eq(memberContributionCheckouts.environment, 'shopify_live')),
     transaction.select().from(daoMembershipSnapshots).where(eq(daoMembershipSnapshots.runId, run.id)),
     transaction.select().from(walletLinks),
   ])
+  const intentIds = allPayments.map((payment) => payment.intentId).filter((id): id is string => Boolean(id))
+  const observations = intentIds.length ? await transaction.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)) : []
+  const observationByIntent = new Map(observations.map((observation) => [observation.intentId, observation]))
+  const checkoutById = new Map(checkouts.map((checkout) => [checkout.id, checkout]))
+  const sources: IssuanceCreditSource[] = allPayments.filter((payment) => payment.planKey.startsWith('member_share_')).map((payment) => {
+    const observation = payment.intentId ? observationByIntent.get(payment.intentId) : undefined
+    const minedAt = observation?.minedAt?.toISOString() ?? null
+    const valid = payment.status === 'confirmed' && payment.rail === 'stablecoin_direct' && payment.provider === 'gnosis-wxdai-direct' &&
+      payment.chainId === 100 && Boolean(payment.transactionHash) && Boolean(payment.blockNumber) &&
+      observation?.status === 'confirmed' && observation.transactionHash.toLowerCase() === payment.transactionHash?.toLowerCase()
+    return {
+      id: payment.id, rail: 'wxdai', userId: payment.userId,
+      periodKey: minedAt?.slice(0, 7) ?? payment.periodKey, planKey: payment.planKey,
+      status: valid ? 'confirmed' : 'contested', amountMinorUnits: payment.amountMinorUnits,
+      currency: payment.currency, clearedAt: minedAt,
+      evidence: valid ? payment.transactionHash : null,
+      evidenceHash: canonicalSha256({ paymentId: payment.id, status: payment.status, transactionHash: payment.transactionHash,
+        blockNumber: payment.blockNumber?.toString(), observationStatus: observation?.status, blockHash: observation?.blockHash,
+        minedAt }),
+    } as IssuanceCreditSource
+  })
+  for (const settlement of settlements) {
+    const checkout = checkoutById.get(settlement.checkoutId)
+    if (!checkout) continue
+    const valid = checkout.status === 'captured' && checkout.orderId === settlement.orderId &&
+      checkout.amountMinor === settlement.amountMinor && checkout.cumulativeRefundedSubtotalMinor === 0
+    sources.push({ id: settlement.id, rail: 'shopify', userId: settlement.userId,
+      periodKey: settlement.settledAt.toISOString().slice(0, 7), planKey: checkout.planKey,
+      status: valid ? 'confirmed' : checkout.status, amountMinorUnits: settlement.amountMinor, currency: 'USD',
+      clearedAt: settlement.settledAt.toISOString(), evidence: valid ? settlement.captureEventSha256 : null,
+      evidenceHash: canonicalSha256({ settlementId: settlement.id, checkoutId: checkout.id, checkoutStatus: checkout.status,
+        refundedMinor: checkout.cumulativeRefundedSubtotalMinor, orderId: checkout.orderId,
+        captureEventSha256: settlement.captureEventSha256, treasuryReference: settlement.treasuryReference }),
+    })
+  }
   const input: IssuanceInput = {
     periodKey, cutoffAt: cutoffAt.toISOString(), policy,
     run: {
@@ -58,13 +96,7 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
       cutoffBlockNumber: run.cutoffBlockNumber.toString(), cutoffBlockHash: run.cutoffBlockHash,
       thresholdRaw: run.thresholdRaw, tokenDecimals: run.tokenDecimals,
     },
-    payments: periodPayments.map((payment) => ({
-      id: payment.id, userId: payment.userId, planKey: payment.planKey,
-      status: payment.status, amountMinorUnits: payment.amountMinorUnits,
-      currency: payment.currency, confirmedAt: payment.confirmedAt?.toISOString() ?? null,
-      rail: payment.rail, provider: payment.provider, chainId: payment.chainId,
-      transactionHash: payment.transactionHash, blockNumber: payment.blockNumber?.toString() ?? null,
-    })),
+    payments: [],
     snapshots: snapshots.map((snapshot) => ({
       userId: snapshot.userId, walletLinkId: snapshot.walletLinkId,
       walletAddress: snapshot.walletAddress, shareBalanceRaw: snapshot.shareBalanceRaw,
@@ -76,7 +108,7 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
       revokedAt: wallet.revokedAt?.toISOString() ?? null,
     })),
   }
-  return { payload: buildIssuancePayload(input) }
+  return { payload: buildIssuancePayloadV2({ ...input, sources }) }
 }
 
 export async function freezeIssuanceReview(periodKey: string, creatorUserId: string) {

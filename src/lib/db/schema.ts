@@ -378,6 +378,7 @@ export const memberContributionCheckouts = pgTable(
     periodKey: text('period_key').notNull(),
     planKey: text('plan_key').notNull(),
     amountMinor: integer('amount_minor').notNull(),
+    requestId: uuid('request_id').notNull(),
     environment: text('environment').notNull().default('shopify_test'),
     policyVersion: text('policy_version'),
     settlementStatus: text('settlement_status').notNull().default('unreconciled'),
@@ -395,8 +396,9 @@ export const memberContributionCheckouts = pgTable(
     ...timestamps,
   },
   (table) => [
-    uniqueIndex('member_contribution_checkouts_user_period_environment_unique').on(table.userId, table.periodKey, table.environment),
+    uniqueIndex('member_contribution_checkouts_user_environment_request_unique').on(table.userId, table.environment, table.requestId),
     uniqueIndex('member_contribution_checkouts_commerce_unique').on(table.commerceCheckoutId),
+    uniqueIndex('member_contribution_checkouts_environment_order_unique').on(table.environment, table.orderId),
     check('member_contribution_checkouts_amount_check', sql`${table.amountMinor} between 2000 and 20000 and ${table.amountMinor} % 2000 = 0`),
     check('member_contribution_checkouts_status_check', sql`${table.status} in ('creating','pending','captured','refunded','disputed','needs_review')`),
     check('member_contribution_checkouts_environment_check', sql`${table.environment} in ('shopify_test','shopify_live')`),
@@ -415,6 +417,29 @@ export const memberContributionEvents = pgTable(
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex('member_contribution_events_source_unique').on(table.sourceEventId)],
+)
+
+// An administrator's immutable assertion that a live, captured card order has
+// settled into the treasury. Capture alone never grants share credit.
+export const memberContributionSettlements = pgTable(
+  'member_contribution_settlements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    checkoutId: uuid('checkout_id').notNull().references(() => memberContributionCheckouts.id, { onDelete: 'restrict' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    orderId: text('order_id').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    captureEventSha256: text('capture_event_sha256').notNull(),
+    treasuryReference: text('treasury_reference').notNull(),
+    settledAt: timestamp('settled_at', { withTimezone: true }).notNull(),
+    attestedByUserId: uuid('attested_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('member_contribution_settlements_checkout_unique').on(table.checkoutId),
+    uniqueIndex('member_contribution_settlements_order_unique').on(table.orderId),
+    check('member_contribution_settlements_amount_check', sql`${table.amountMinor} > 0`),
+  ],
 )
 
 export const subscriptions = pgTable(

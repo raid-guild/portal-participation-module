@@ -2,31 +2,16 @@
 
 import {
   ArrowRight,
-  BookOpen,
-  BriefcaseBusiness,
-  Check,
-  CircleDollarSign,
   Clock3,
-  DoorOpen,
-  ExternalLink,
   ShieldCheck,
-  Sparkles,
   Users,
-  WalletCards,
 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import Link from 'next/link'
+import { useState, type ReactNode } from 'react'
 
 import {
-  calculateMemberShares,
-  deriveCapabilities,
-  MEMBER_SUBSCRIPTION_DISCOUNT_PERCENT,
-  MEMBER_SUBSCRIPTION_SHARE_PRICE_USD,
   participationClassLabel,
   resolveParticipationClass,
-  STANDARD_SHARE_PRICE_USD,
   type BillingStatus,
-  type Capability,
 } from '@/lib/domain/participation'
 import {
   mockActivity,
@@ -37,19 +22,7 @@ import {
 
 import { StatusPill, type StatusTone } from './StatusPill'
 import { MemberContributionPilot, type ContributionCheckout } from './MemberContributionPilot'
-
-const capabilityCopy: Record<Capability, { description: string; label: string }> = {
-  'bounties.access': { description: 'Find scoped ways to contribute.', label: 'Bounty board' },
-  'coworking.apprentice': { description: 'Join apprentice rooms and working sessions.', label: 'Apprentice spaces' },
-  'coworking.guild': { description: 'Enter member and guild workspaces.', label: 'Guild spaces' },
-  'coworking.standard': { description: 'Work alongside the wider community.', label: 'Digital coworking' },
-  'learning.library': { description: 'Browse practical guild knowledge.', label: 'Learning library' },
-  'learning.live_programming': { description: 'Join workshops and brown bags.', label: 'Live programming' },
-  'networking.access': { description: 'Meet builders across the network.', label: 'Community network' },
-  'raids.full_priority_1': { description: 'First consideration when raid needs align.', label: 'Raid priority 1' },
-  'raids.full_priority_2_apprentice': { description: 'Apprentice consideration after members.', label: 'Raid priority 2' },
-  'shares.subscription_eligible': { description: 'Eligible for review in a manual DAO proposal.', label: 'Proposed share program' },
-}
+import type { getMonthlyMemberShareCredit } from '@/lib/payments/monthly-share-credit'
 
 const billingCopy: Record<BillingStatus, { detail: string; label: string; tone: StatusTone }> = {
   active: { detail: 'Current month confirmed', label: 'Paid', tone: 'good' },
@@ -57,7 +30,6 @@ const billingCopy: Record<BillingStatus, { detail: string; label: string; tone: 
   canceled: { detail: 'No automatic renewal', label: 'Canceled', tone: 'neutral' },
   not_started: { detail: 'No contribution this month', label: 'Not started', tone: 'signal' },
 }
-
 type ParticipationDashboardProps = {
   initial?: {
     amountUSD: number
@@ -68,12 +40,15 @@ type ParticipationDashboardProps = {
     hasMembershipSnapshot: boolean
   }
   showPrototypeControls?: boolean
+  periodKey: string
+  confirmedWxdaiAmount?: number
   cardContributions?: { items: ContributionCheckout[]; creationEnabled: boolean }
+  monthlyCredit?: Awaited<ReturnType<typeof getMonthlyMemberShareCredit>>
   paymentHistory?: ReactNode
   approvedMetrics?: ReactNode
 }
 
-export function ParticipationDashboard({ initial, showPrototypeControls = false, cardContributions, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
+export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
   const [personaKey, setPersonaKey] = useState<MockPersonaKey>('member')
   const [billingStatus, setBillingStatus] = useState<BillingStatus>(initial?.billingStatus ?? 'active')
   const [memberAmount, setMemberAmount] = useState(initial ? initial.amountUSD || 20 : 80)
@@ -87,16 +62,9 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
       }
     : mockPersona
   const participationClass = resolveParticipationClass(persona.credentials)
-  const capabilities = useMemo(
-    () => deriveCapabilities({ billingStatus, credentials: persona.credentials }),
-    [billingStatus, persona.credentials],
-  )
   const isMember = participationClass === 'member'
-  const eligibleShares = isMember && billingStatus === 'active' ? calculateMemberShares(memberAmount) : 0
   const billing = billingCopy[billingStatus]
-  const stablecoinHref = showPrototypeControls
-    ? `/payments/mock/stablecoin?amount=${memberAmount}&member=true`
-    : `/payments/wxdai?amount=${memberAmount}`
+  const paidWxdaiAmount = confirmedWxdaiAmount ?? (billingStatus === 'active' ? initial?.amountUSD || memberAmount : undefined)
 
   return (
     <main>
@@ -137,7 +105,6 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
 
       <section className="hero-section">
         <div className="hero-copy">
-          <span className="eyebrow">Your participation</span>
           <h1>Welcome back, <em>{persona.name.split(' ')[0]}.</em></h1>
           <p>
             Your standing, access, and contribution signals in one place.
@@ -155,7 +122,6 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
 
       <section className="summary-grid">
         <article className="summary-card summary-card--dark">
-          <span className="eyebrow eyebrow--inverse">Participation status</span>
           <div className="summary-card__main">
             <h2>{participationClassLabel[participationClass]}</h2>
             <StatusPill tone={isMember ? 'good' : 'neutral'}>{isMember ? 'Onchain verified' : 'Portal verified'}</StatusPill>
@@ -164,103 +130,25 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
         </article>
 
         <article className="summary-card">
-          <span className="eyebrow">{isMember ? 'Optional monthly contribution' : 'Cohort participation'}</span>
           <div className="summary-card__main">
-            <h2>{isMember ? `$${memberAmount} / month` : 'Free'}</h2>
-            {isMember ? <StatusPill tone={billing.tone}>{billing.label}</StatusPill> : <StatusPill tone="good">No dues</StatusPill>}
+            <h2>{isMember ? 'Member contributions' : 'Free cohort access'}</h2>
+            {isMember ? showPrototypeControls && <StatusPill tone={billing.tone}>{billing.label}</StatusPill> : <StatusPill tone="good">No dues</StatusPill>}
           </div>
-          <p>{isMember ? getBillingDetail(billingStatus) : 'Join the cohort path and keep your Portal recognition without a payment.'}</p>
+          <p>{isMember ? 'Optional, one-time contributions by card or wxDAI. See this month’s record below.' : 'Join the cohort path and keep your Portal recognition without a payment.'}</p>
         </article>
 
         <article className="summary-card summary-card--highlight">
-          <span className="eyebrow">Next action</span>
-          <h2>{isMember ? getNextAction(billingStatus) : 'Build and share your work'}</h2>
-          {isMember && billingStatus !== 'active' ? <a className="text-action" href="#monthly-contribution">
-            View payment methods
+          <h2>{isMember ? 'Your contribution this month' : 'Build and share your work'}</h2>
+          {isMember ? <a className="text-action" href="#monthly-contribution">
+            View contribution
             <ArrowRight aria-hidden="true" size={17} />
-          </a> : isMember ? <p>Confirmed payment awaits reconciliation and DAO proposal review.</p> : <p>Cohort activities are moving toward an async build challenge. Details will be shared when ready.</p>}
+          </a> : <p>Cohort activities are moving toward an async build challenge. Details will be shared when ready.</p>}
         </article>
-      </section>
-
-      <section className="content-grid">
-        <div className="section-card access-card">
-          <div className="section-heading">
-            <div>
-              <span className="eyebrow">Available now</span>
-              <h2>Your access</h2>
-            </div>
-            <StatusPill tone={capabilities.length ? 'good' : 'neutral'}>
-              {capabilities.length} capabilities
-            </StatusPill>
-          </div>
-          {capabilities.length ? (
-            <div className="capability-list">
-              {capabilities.filter((capability) => capability !== 'shares.subscription_eligible').map((capability) => (
-                <div className="capability-row" key={capability}>
-                  <span className="capability-icon">{iconForCapability(capability)}</span>
-                  <span>
-                    <strong>{capabilityCopy[capability].label}</strong>
-                    <small>{capabilityCopy[capability].description}</small>
-                  </span>
-                  <Check aria-hidden="true" size={18} />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="empty-state">
-              <DoorOpen aria-hidden="true" size={30} />
-              <h3>Access details are being updated.</h3>
-              <p>Your Portal recognition remains available without payment.</p>
-            </div>
-          )}
-        </div>
-
-        <div className="section-card share-card">
-          <div className="section-heading">
-            <div>
-              <span className="eyebrow">Member program</span>
-              <h2>Share issuance</h2>
-            </div>
-            <CircleDollarSign aria-hidden="true" size={26} />
-          </div>
-          {isMember ? (
-            <>
-              <div className="share-total">
-                <span className="share-price-heading">
-                  Estimated for review
-                  <StatusPill tone="signal">Proposed {MEMBER_SUBSCRIPTION_DISCOUNT_PERCENT}% discount</StatusPill>
-                </span>
-                <strong>{eligibleShares} RG</strong>
-                <small>
-                  {billingStatus === 'active'
-                    ? `$${memberAmount} ÷ $${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)} per RG`
-                    : 'No confirmed member contribution this month'}
-                </small>
-              </div>
-              <div className="price-comparison" aria-label="Share price comparison">
-                <span><small>Standard RG price</small><s>${STANDARD_SHARE_PRICE_USD.toFixed(2)}</s></span>
-                <span><small>Proposed member rate</small><strong>${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)}</strong></span>
-              </div>
-              <div className="issuance-timeline">
-                <div className="timeline-row"><Clock3 size={16} /><span>Current month</span><strong>{eligibleShares ? `${eligibleShares} RG estimated` : 'No eligible payment'}</strong></div>
-                <div className="timeline-row"><Clock3 size={16} /><span>Next step</span><strong>Manual DAO proposal review</strong></div>
-              </div>
-              <p className="fine-print">The discounted share program is proposed and needs DAO approval. A confirmed contribution does not issue shares. Any shares require review, a DAO proposal, approval, and onchain execution.</p>
-            </>
-          ) : (
-            <div className="empty-state empty-state--compact">
-              <Sparkles aria-hidden="true" size={30} />
-              <h3>Share proposals are for members.</h3>
-              <p>Cohort participation is free and does not include RG shares.</p>
-            </div>
-          )}
-        </div>
       </section>
 
       {showPrototypeControls ? <section className="activity-section">
         <div className="section-heading">
           <div>
-            <span className="eyebrow">Participation signals</span>
             <h2>Your recent activity</h2>
           </div>
           <span className="source-note">Prototype activity data</span>
@@ -281,49 +169,24 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
         </div>
       </section> : (
         <section className="activity-section">
-          <div className="section-heading"><div><span className="eyebrow">Participation signals</span><h2>Your recent activity</h2></div></div>
+          <div className="section-heading"><h2>Your recent activity</h2></div>
           <div className="empty-state"><Clock3 aria-hidden="true" size={30} /><h3>Activity connections are next.</h3><p>Your billing and membership evidence are live. Portal and Discord activity metrics will appear here after their read-only connectors are enabled.</p></div>
         </section>
       )}
 
       <MemberContributionPilot
         initial={cardContributions?.items ?? []}
+        initialCredit={monthlyCredit}
         creationEnabled={cardContributions?.creationEnabled ?? false}
-        memberMethods={isMember ? <article className="contribution-method">
-          <WalletCards aria-hidden="true" size={24} />
-          <h3>wxDAI <span>· Gnosis</span></h3>
-          <p>Send wxDAI directly to the RaidGuild Safe.</p>
-          {billingStatus !== 'active' ? <Link className="button button--outline" href={stablecoinHref}>
-            {showPrototypeControls ? 'Preview transfer' : 'Pay with wxDAI'} <ExternalLink aria-hidden="true" size={16} />
-          </Link> : <StatusPill tone="good">Confirmed this month</StatusPill>}
-        </article> : null}
+        isMember={isMember}
+        periodKey={periodKey}
+        confirmedWxdaiAmount={paidWxdaiAmount}
+        showPrototypeControls={showPrototypeControls}
         amountUSD={memberAmount}
         onAmountChange={setMemberAmount}
-        paid={billingStatus === 'active'}
         paymentHistory={paymentHistory}
       />
       {approvedMetrics}
     </main>
   )
-}
-
-function getBillingDetail(status: BillingStatus): string {
-  if (status === 'active') return 'Current month wxDAI payment confirmed on Gnosis Chain'
-  if (status === 'past_due') return 'This month’s optional payment has not been confirmed'
-  if (status === 'canceled') return 'No automatic renewal · prior period complete'
-  return 'No payment required for membership standing'
-}
-
-function getNextAction(status: BillingStatus): string {
-  if (status === 'past_due') return 'Review optional contribution'
-  if (status === 'active') return 'Review share estimate'
-  return 'Explore member contribution'
-}
-
-function iconForCapability(capability: Capability) {
-  if (capability.startsWith('coworking')) return <DoorOpen aria-hidden="true" size={19} />
-  if (capability.startsWith('raids')) return <BriefcaseBusiness aria-hidden="true" size={19} />
-  if (capability.startsWith('learning')) return <BookOpen aria-hidden="true" size={19} />
-  if (capability === 'bounties.access') return <CircleDollarSign aria-hidden="true" size={19} />
-  return <Users aria-hidden="true" size={19} />
 }

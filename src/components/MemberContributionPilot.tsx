@@ -1,79 +1,109 @@
 'use client'
 
-import { CreditCard, ExternalLink } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { CreditCard, ExternalLink, WalletCards } from 'lucide-react'
+import Link from 'next/link'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { MEMBER_SUBSCRIPTION_SHARE_PRICE_USD, STANDARD_SHARE_PRICE_USD } from '@/lib/domain/participation'
 import { MEMBER_CONTRIBUTION_AMOUNTS } from '@/lib/payments/member-contribution-contract'
+import type { getMonthlyMemberShareCredit } from '@/lib/payments/monthly-share-credit'
 import { StatusPill } from './StatusPill'
 
-export type ContributionCheckout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string; environment: string }
+export type ContributionCheckout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string; environment: string; payableHold: boolean }
 
-export function MemberContributionPilot({ initial, creationEnabled, memberMethods, amountUSD, onAmountChange, paid, paymentHistory }: {
-  initial: ContributionCheckout[]; creationEnabled: boolean; memberMethods: ReactNode; amountUSD: number;
-  onAmountChange: (value: number) => void; paid: boolean; paymentHistory?: ReactNode
+export function MemberContributionPilot({ initial, initialCredit, creationEnabled, isMember, periodKey, confirmedWxdaiAmount, showPrototypeControls, amountUSD, onAmountChange, paymentHistory }: {
+  initial: ContributionCheckout[]; creationEnabled: boolean; isMember: boolean; periodKey: string;
+  initialCredit?: Awaited<ReturnType<typeof getMonthlyMemberShareCredit>>;
+  confirmedWxdaiAmount?: number; showPrototypeControls: boolean; amountUSD: number;
+  onAmountChange: (value: number) => void; paymentHistory?: ReactNode
 }) {
   const [items, setItems] = useState(initial)
+  const [monthlyCredit, setMonthlyCredit] = useState(initialCredit)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [startedId, setStartedId] = useState<string | null>(null)
+  const checkoutRequestId = useRef<string | null>(null)
   useEffect(() => {
-    if (!items.some((item) => ['creating', 'pending'].includes(item.status))) return
     const timer = setInterval(async () => {
       try {
         const response = await fetch('/api/payments/member-contributions', { cache: 'no-store' })
-        if (response.ok) setItems((await response.json()).items)
+        if (response.ok) { const value = await response.json(); setItems(value.items); setMonthlyCredit(value.monthlyCredit) }
       } catch { /* The server remains the source of truth. */ }
     }, 15_000)
     return () => clearInterval(timer)
-  }, [items])
+  }, [])
   async function start() {
     setBusy(true); setError('')
+    checkoutRequestId.current ??= crypto.randomUUID()
     try {
       const response = await fetch('/api/payments/member-contributions', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amountUSD }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amountUSD, requestId: checkoutRequestId.current }),
       })
       const value = await response.json()
       if (!response.ok) throw new Error(value.error ?? 'Checkout unavailable.')
       setStartedId(value.id)
       setItems((current) => [value, ...current.filter((item) => item.id !== value.id)])
+      checkoutRequestId.current = null
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Checkout unavailable.')
       try {
         const latest = await fetch('/api/payments/member-contributions', { cache: 'no-store' })
-        if (latest.ok) setItems((await latest.json()).items)
+        if (latest.ok) { const value = await latest.json(); setItems(value.items); setMonthlyCredit(value.monthlyCredit) }
       } catch { /* The held authorization remains durable server-side. */ }
     }
     finally { setBusy(false) }
   }
   const liveItems = items.filter((item) => item.environment === 'shopify_live')
   const testItems = items.filter((item) => item.environment === 'shopify_test')
-  const currentInvoice = items.find((item) => item.id === startedId)
+  const openInvoice = liveItems.find((item) => item.payableHold)
+  const startedInvoice = openInvoice ?? items.find((item) => item.id === startedId)
+  const estimatedNewEligible = Math.min(amountUSD * 100, monthlyCredit?.remainingMinor ?? 20_000)
+  const estimate = estimatedNewEligible / 250
+  const wxdaiHref = showPrototypeControls
+    ? `/payments/mock/stablecoin?amount=${amountUSD}&member=true`
+    : `/payments/wxdai?amount=${amountUSD}`
   return <>
-    {memberMethods ? <section className="section-card contribution-section" id="monthly-contribution" aria-labelledby="monthly-contribution-title">
-      <div className="section-heading"><div><span className="eyebrow">Optional · one-time payment</span><h2 id="monthly-contribution-title">Monthly member contribution</h2></div></div>
-      <p>Choose one payment method for the month. Contributions do not renew or automatically issue RG shares.</p>
-      {!paid ? <div className="control-group contribution-amount">
-        <label htmlFor="member-amount">Monthly amount</label>
-        <select id="member-amount" value={amountUSD} onChange={(event) => onAmountChange(Number(event.target.value))} disabled={busy}>
+    {isMember ? <section className="section-card contribution-section" id="monthly-contribution" aria-labelledby="monthly-contribution-title">
+      <div className="section-heading"><h2 id="monthly-contribution-title">Monthly member contribution</h2></div>
+      <p className="source-note">{periodKey} · Optional one-time payment</p>
+      <div className="monthly-credit" aria-live="polite">
+        <h3>${((monthlyCredit?.eligibleMinor ?? (confirmedWxdaiAmount ?? 0) * 100) / 100).toFixed(2)} / $200 counted toward proposed shares</h3>
+        <progress max={20000} value={monthlyCredit?.eligibleMinor ?? (confirmedWxdaiAmount ?? 0) * 100} aria-label="Eligible member contributions this month" />
+        <p>{monthlyCredit ? `Cleared $${(monthlyCredit.clearedMinor / 100).toFixed(2)} · Remaining eligible $${(monthlyCredit.remainingMinor / 100).toFixed(2)}${monthlyCredit.excessMinor ? ` · Above share cap $${(monthlyCredit.excessMinor / 100).toFixed(2)}` : ''}` : 'Cleared contributions will appear here.'}</p>
+        {monthlyCredit?.pending.length ? <div><h4>Pending, not counted</h4><ul>{monthlyCredit.pending.map((source) => <li key={`${source.rail}:${source.id}`}>${(source.amountMinor / 100).toFixed(2)} · {source.rail === 'shopify' ? 'Card' : 'wxDAI'} · {source.status.replaceAll('_', ' ')}</li>)}</ul></div> : null}
+      </div>
+      <p>You can contribute more than once this month. Only the first $200 in cleared payments is proposed for shares; card payments count in the UTC month treasury settlement is attested. Contributions do not renew.</p>
+      <div className="control-group contribution-amount">
+        <label htmlFor="member-amount">Contribution amount</label>
+        <select id="member-amount" value={amountUSD} onChange={(event) => { checkoutRequestId.current = null; onAmountChange(Number(event.target.value)) }} disabled={busy}>
           {MEMBER_CONTRIBUTION_AMOUNTS.map((amount) => <option key={amount} value={amount}>${amount}</option>)}
         </select>
-      </div> : null}
+      </div>
+      <div className="contribution-estimate" aria-live="polite">
+        <h3>{monthlyCredit?.proposedShares ?? ((confirmedWxdaiAmount ?? 0) / MEMBER_SUBSCRIPTION_SHARE_PRICE_USD)} RG proposed so far</h3>
+        <p>{estimatedNewEligible > 0 ? `A further $${amountUSD} could add up to ${estimate} RG at the proposed $${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)} rate.` : 'Further payments this month will not increase proposed shares above the $200 cap.'} Standard price is ${STANDARD_SHARE_PRICE_USD.toFixed(2)}. Actual shares require separate DAO review and approval.</p>
+      </div>
       <div className="contribution-methods">
         <article className="contribution-method">
           <CreditCard aria-hidden="true" size={24} />
           <h3>Card <span>· Shopify</span></h3>
           <p>Pay by card on a secure Shopify invoice. Card capture is separate from treasury settlement.</p>
-          {currentInvoice?.checkoutUrl ? <a className="button button--primary" href={currentInvoice.checkoutUrl} rel="noopener noreferrer">Open {currentInvoice.environment === 'shopify_test' ? 'test ' : ''}Shopify invoice <ExternalLink aria-hidden="true" size={16} /></a>
-            : creationEnabled && !paid ? <button className="button button--primary" type="button" disabled={busy || currentInvoice?.status === 'creating'} onClick={start}>{busy || currentInvoice?.status === 'creating' ? 'Preparing…' : 'Prepare card checkout'}</button>
-            : <StatusPill tone="neutral">{paid ? 'Month already paid' : 'Checkout unavailable'}</StatusPill>}
-          {error ? <p role="alert">{error}</p> : null}
+          {startedInvoice?.checkoutUrl ? <a className="button button--primary" href={startedInvoice.checkoutUrl} rel="noopener noreferrer">Open Shopify invoice <ExternalLink aria-hidden="true" size={16} /></a>
+            : creationEnabled ? <button className="button button--primary" type="button" disabled={busy || Boolean(openInvoice)} onClick={start}>{busy || openInvoice?.status === 'creating' ? 'Preparing…' : openInvoice ? 'Invoice needs review' : 'Prepare card checkout'}</button>
+            : <StatusPill tone="neutral">Checkout unavailable</StatusPill>}
         </article>
-        {memberMethods}
+        <article className="contribution-method">
+          <WalletCards aria-hidden="true" size={24} />
+          <h3>wxDAI <span>· Gnosis</span></h3>
+          <p>Send wxDAI directly to the RaidGuild Safe.</p>
+          <Link className="button button--outline" href={wxdaiHref}>{showPrototypeControls ? 'Preview transfer' : 'Pay with wxDAI'} <ExternalLink aria-hidden="true" size={16} /></Link>
+        </article>
       </div>
+      {error ? <p role="alert">{error}</p> : null}
     </section> : null}
     {paymentHistory || liveItems.length > 0 ? <section className="section-card contribution-history" aria-labelledby="live-payment-history">
-      <div className="section-heading"><div><span className="eyebrow">Live contributions</span><h2 id="live-payment-history">Payment history</h2></div></div>
+      <div className="section-heading"><h2 id="live-payment-history">Payment history</h2></div>
       {paymentHistory}
-      {memberMethods || liveItems.length > 0 ? <div><h3>Card · Shopify</h3><ContributionRecords items={liveItems} /></div> : null}
+      {isMember || liveItems.length > 0 ? <div><h3>Card · Shopify</h3><ContributionRecords items={liveItems} /></div> : null}
     </section> : null}
     {testItems.length > 0 ? <details className="section-card contribution-history">
       <summary>Shopify test activity ({testItems.length})</summary>

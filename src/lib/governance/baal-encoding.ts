@@ -36,6 +36,7 @@ export function proposalDetails(periodKey: string, revision: number, snapshotHas
 }
 
 export function encodeBaalMintProposal(payload: IssuancePayload, revision: number, snapshotHash: string): EncodedProposal {
+  if (payload.schemaVersion !== 1) throw new Error('Capped mixed-rail review v2 requires an independently verified proposal encoder; mint artifact creation is disabled.')
   if (payload.blockers.length || payload.included.length === 0) throw new Error('Frozen review has unresolved blockers or no recipients.')
   if (payload.policy.paymentBasis !== 'gross' || payload.policy.version.startsWith('proposed') ||
       payload.policy.sharePriceMinorUnits !== 250 || payload.policy.maxMonthlyMinorUnits !== 20000) {
