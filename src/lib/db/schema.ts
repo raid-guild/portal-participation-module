@@ -83,6 +83,23 @@ export const users = pgTable(
   (table) => [uniqueIndex('users_portal_user_id_unique').on(table.portalUserId)],
 )
 
+// Consent is scoped to one UTC month. No row means private by default.
+export const memberContributionLeaderboardOptIns = pgTable(
+  'member_contribution_leaderboard_opt_ins',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    periodKey: text('period_key').notNull(),
+    displayName: text('display_name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('member_contribution_leaderboard_opt_ins_user_period_unique').on(table.userId, table.periodKey),
+    index('member_contribution_leaderboard_opt_ins_period_idx').on(table.periodKey),
+    check('member_contribution_leaderboard_opt_ins_period_check', sql`${table.periodKey} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+    check('member_contribution_leaderboard_opt_ins_name_check', sql`length(trim(${table.displayName})) between 1 and 80`),
+  ],
+)
+
 export const portalLaunches = pgTable(
   'portal_launches',
   {
