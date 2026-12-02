@@ -113,6 +113,18 @@ input[type='range'] { accent-color: var(--coral); margin: 12px 0 23px; width: 10
 .billing-callout > div { align-items: center; display: flex; gap: 14px; }
 .billing-callout span { display: grid; }
 .billing-callout small { color: var(--cyan); }
+.contribution-section { margin-top: 60px; }
+.contribution-history { margin-top: 22px; }
+.contribution-amount { margin: 24px 0 18px; max-width: 220px; }
+.contribution-methods { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); margin-top: 18px; }
+.contribution-method { align-items: start; border: 1px solid var(--line); display: grid; gap: 10px; grid-template-rows: auto auto 1fr auto; justify-items: start; padding: 20px; }
+.contribution-method h3, .contribution-method p, .contribution-records p { margin: 0; }
+.contribution-method h3 span { color: var(--muted); font-weight: 400; }
+.contribution-history .capability-list { margin-top: 0; }
+.contribution-history summary { cursor: pointer; font-weight: 600; }
+.contribution-records { list-style: none; margin: 0; padding: 0; }
+.contribution-records li { border-top: 1px solid var(--line); display: grid; gap: 8px; justify-items: start; padding: 14px 0; }
+.contribution-reference { overflow-wrap: anywhere; }
 .button { align-items: center; border: 1px solid currentColor; cursor: pointer; display: inline-flex; font-family: var(--mono); font-size: 12px; gap: 8px; padding: 10px 14px; }
 .button--secondary { background: transparent; color: var(--parchment); }
 .button--primary { background: var(--coral); color: #fff; }

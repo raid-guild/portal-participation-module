@@ -14,7 +14,7 @@ import {
   Users,
   WalletCards,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 
 import {
@@ -36,6 +36,7 @@ import {
 } from '@/lib/mock/fixtures'
 
 import { StatusPill, type StatusTone } from './StatusPill'
+import { MemberContributionPilot, type ContributionCheckout } from './MemberContributionPilot'
 
 const capabilityCopy: Record<Capability, { description: string; label: string }> = {
   'bounties.access': { description: 'Find scoped ways to contribute.', label: 'Bounty board' },
@@ -67,12 +68,15 @@ type ParticipationDashboardProps = {
     hasMembershipSnapshot: boolean
   }
   showPrototypeControls?: boolean
+  cardContributions?: { items: ContributionCheckout[]; creationEnabled: boolean }
+  paymentHistory?: ReactNode
+  approvedMetrics?: ReactNode
 }
 
-export function ParticipationDashboard({ initial, showPrototypeControls = false }: ParticipationDashboardProps) {
+export function ParticipationDashboard({ initial, showPrototypeControls = false, cardContributions, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
   const [personaKey, setPersonaKey] = useState<MockPersonaKey>('member')
   const [billingStatus, setBillingStatus] = useState<BillingStatus>(initial?.billingStatus ?? 'active')
-  const [memberAmount, setMemberAmount] = useState(initial?.amountUSD || 80)
+  const [memberAmount, setMemberAmount] = useState(initial ? initial.amountUSD || 20 : 80)
   const mockPersona = mockPersonas[personaKey]
   const persona = initial
     ? {
@@ -171,10 +175,10 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false 
         <article className="summary-card summary-card--highlight">
           <span className="eyebrow">Next action</span>
           <h2>{isMember ? getNextAction(billingStatus) : 'Build and share your work'}</h2>
-          {isMember && billingStatus !== 'active' ? <Link className="text-action" href={stablecoinHref}>
-            {getPaymentActionLabel(billingStatus)}
+          {isMember && billingStatus !== 'active' ? <a className="text-action" href="#monthly-contribution">
+            View payment methods
             <ArrowRight aria-hidden="true" size={17} />
-          </Link> : isMember ? <p>Confirmed payment awaits reconciliation and DAO proposal review.</p> : <p>Cohort activities are moving toward an async build challenge. Details will be shared when ready.</p>}
+          </a> : isMember ? <p>Confirmed payment awaits reconciliation and DAO proposal review.</p> : <p>Cohort activities are moving toward an async build challenge. Details will be shared when ready.</p>}
         </article>
       </section>
 
@@ -237,20 +241,6 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false 
                 <span><small>Standard RG price</small><s>${STANDARD_SHARE_PRICE_USD.toFixed(2)}</s></span>
                 <span><small>Proposed member rate</small><strong>${MEMBER_SUBSCRIPTION_SHARE_PRICE_USD.toFixed(2)}</strong></span>
               </div>
-              <label className="range-label" htmlFor="member-amount">
-                <span>Monthly amount</span>
-                <strong>${memberAmount}</strong>
-              </label>
-              <input
-                disabled={billingStatus === 'active'}
-                id="member-amount"
-                max="200"
-                min="20"
-                onChange={(event) => setMemberAmount(Number(event.target.value))}
-                step="20"
-                type="range"
-                value={memberAmount}
-              />
               <div className="issuance-timeline">
                 <div className="timeline-row"><Clock3 size={16} /><span>Current month</span><strong>{eligibleShares ? `${eligibleShares} RG estimated` : 'No eligible payment'}</strong></div>
                 <div className="timeline-row"><Clock3 size={16} /><span>Next step</span><strong>Manual DAO proposal review</strong></div>
@@ -296,20 +286,23 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false 
         </section>
       )}
 
-      {isMember ? <section className="billing-callout">
-        <div>
-          <WalletCards aria-hidden="true" size={28} />
-          <span>
-            <strong>Optional member contribution: wxDAI directly to the RaidGuild Safe.</strong>
-            <small>
-              Each monthly transfer is manual. Email, personal sites, and AI assistant access are ideas under review, not active perks.
-            </small>
-          </span>
-        </div>
-        {billingStatus !== 'active' ? <Link className="button button--secondary" href={stablecoinHref}>
-          {showPrototypeControls ? 'Preview transfer' : 'Pay with wxDAI'} <ExternalLink aria-hidden="true" size={16} />
-        </Link> : null}
-      </section> : null}
+      <MemberContributionPilot
+        initial={cardContributions?.items ?? []}
+        creationEnabled={cardContributions?.creationEnabled ?? false}
+        memberMethods={isMember ? <article className="contribution-method">
+          <WalletCards aria-hidden="true" size={24} />
+          <h3>wxDAI <span>· Gnosis</span></h3>
+          <p>Send wxDAI directly to the RaidGuild Safe.</p>
+          {billingStatus !== 'active' ? <Link className="button button--outline" href={stablecoinHref}>
+            {showPrototypeControls ? 'Preview transfer' : 'Pay with wxDAI'} <ExternalLink aria-hidden="true" size={16} />
+          </Link> : <StatusPill tone="good">Confirmed this month</StatusPill>}
+        </article> : null}
+        amountUSD={memberAmount}
+        onAmountChange={setMemberAmount}
+        paid={billingStatus === 'active'}
+        paymentHistory={paymentHistory}
+      />
+      {approvedMetrics}
     </main>
   )
 }
@@ -319,10 +312,6 @@ function getBillingDetail(status: BillingStatus): string {
   if (status === 'past_due') return 'This month’s optional payment has not been confirmed'
   if (status === 'canceled') return 'No automatic renewal · prior period complete'
   return 'No payment required for membership standing'
-}
-
-function getPaymentActionLabel(status: BillingStatus): string {
-  return status === 'past_due' ? 'Review wxDAI payment' : 'Pay with wxDAI'
 }
 
 function getNextAction(status: BillingStatus): string {

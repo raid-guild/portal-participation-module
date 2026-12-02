@@ -2,7 +2,6 @@ import { AppShell } from '@/components/AppShell'
 import { ParticipationDashboard } from '@/components/ParticipationDashboard'
 import { PaymentHistory } from '@/components/PaymentHistory'
 import { ApprovedParticipationMetrics } from '@/components/ApprovedParticipationMetrics'
-import { MemberContributionPilot } from '@/components/MemberContributionPilot'
 import { getParticipantDashboardState } from '@/lib/dashboard/service'
 import { getCurrentSession } from '@/lib/portal/session'
 import { getPaymentHistory } from '@/lib/payments/history'
@@ -33,10 +32,10 @@ export default async function HomePage() {
           hasMembershipSnapshot: dashboard.hasMembershipSnapshot,
         } : undefined}
         showPrototypeControls={isPrototype}
+        cardContributions={contributionPilot ? { items: contributionPilot, creationEnabled: memberContributionEnabled() } : undefined}
+        paymentHistory={session ? <PaymentHistory items={paymentHistory} /> : null}
+        approvedMetrics={session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
       />
-      {session ? <PaymentHistory items={paymentHistory} /> : null}
-      {session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
-      {contributionPilot && (memberContributionEnabled() || contributionPilot.length > 0) ? <MemberContributionPilot initial={contributionPilot} creationEnabled={memberContributionEnabled()} /> : null}
     </AppShell>
   )
 }
