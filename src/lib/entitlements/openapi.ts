@@ -106,7 +106,7 @@ export function createOpenApiDocument() {
             },
           },
           responses: {
-            '201': { description: 'Exact direct-to-treasury wxDAI transfer instructions' },
+            '201': { description: 'Exact direct-to-treasury wxDAI transfer instructions, actual amount paid, and pre-cap share credit quote' },
             '401': { description: 'No valid browser session' },
             '403': { description: 'Plan or request origin is not authorized' },
             '409': { description: 'Verified wallet missing or period already paid' },
@@ -132,7 +132,7 @@ export function createOpenApiDocument() {
         get: {
           operationId: 'getOwnPaymentHistory',
           responses: {
-            '200': { description: 'Own wxDAI intents, observations, and verified payment receipts' },
+            '200': { description: 'Own wxDAI intents, observations, and verified payment receipts with actual paid amount and pre-cap share credit when quoted' },
             '401': { description: 'No valid browser session' },
           },
           security: [{ sessionCookie: [] }],

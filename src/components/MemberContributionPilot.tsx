@@ -11,11 +11,11 @@ import { StatusPill } from './StatusPill'
 
 export type ContributionCheckout = { id: string; status: string; amountUSD: number; periodKey: string; checkoutUrl: string | null; refundedUSD: number; notice: string; environment: string; payableHold: boolean }
 
-export function MemberContributionPilot({ initial, initialCredit, creationEnabled, isMember, periodKey, confirmedWxdaiAmount, showPrototypeControls, amountUSD, onAmountChange, paymentHistory }: {
+export function MemberContributionPilot({ initial, initialCredit, creationEnabled, isMember, periodKey, confirmedWxdaiAmount, showPrototypeControls, amountUSD, onAmountChange, paymentHistory, wxDaiDiscountEnabled = false }: {
   initial: ContributionCheckout[]; creationEnabled: boolean; isMember: boolean; periodKey: string;
   initialCredit?: Awaited<ReturnType<typeof getMonthlyMemberShareCredit>>;
   confirmedWxdaiAmount?: number; showPrototypeControls: boolean; amountUSD: number;
-  onAmountChange: (value: number) => void; paymentHistory?: ReactNode
+  onAmountChange: (value: number) => void; paymentHistory?: ReactNode; wxDaiDiscountEnabled?: boolean
 }) {
   const [items, setItems] = useState(initial)
   const [monthlyCredit, setMonthlyCredit] = useState(initialCredit)
@@ -68,13 +68,13 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
       <p className="source-note">{periodKey} · Optional one-time payment</p>
       <div className="monthly-credit" aria-live="polite">
         <h3>{usd(preview.remainingMinor)} {hasCapturedCard ? 'projected remaining' : 'remaining'} under the $200 share cap</h3>
-        <p><strong>{usd(preview.confirmedMinor)} cleared toward share review</strong>{hasCapturedCard ? <> · <strong>{usd(preview.awaitingSettlementMinor)} paid by card, awaiting settlement</strong></> : null}</p>
+        <p><strong>{usd(preview.confirmedMinor)} pre-discount credit cleared toward share review</strong>{hasCapturedCard ? <> · <strong>{usd(preview.awaitingSettlementMinor)} paid by card, awaiting settlement</strong></> : null}</p>
         <progress max={preview.capMinor} value={preview.confirmedMinor} aria-label="Cleared contributions toward the monthly share cap" />
         {hasCapturedCard ? <p className="fine-print">Projected remaining assumes captured card payments settle this month. If settlement lands later, they count in that later month.</p> : null}
         {monthlyCredit?.excessMinor ? <p>{usd(monthlyCredit.excessMinor)} cleared above the share cap.</p> : null}
-        {monthlyCredit?.pending.length ? <div><h4>Pending payments</h4><ul>{monthlyCredit.pending.map((source) => <li key={`${source.rail}:${source.id}`}>{usd(source.amountMinor)} · {source.rail === 'shopify' ? 'Card' : 'wxDAI'} · {source.status.replaceAll('_', ' ')}</li>)}</ul></div> : null}
+        {monthlyCredit?.pending.length ? <div><h4>Pending payments</h4><ul>{monthlyCredit.pending.map((source) => <li key={`${source.rail}:${source.id}`}>{source.paidMinor !== undefined ? `${usd(source.paidMinor)} wxDAI quoted · ${usd(source.amountMinor)} pre-discount credit` : `${usd(source.amountMinor)} · ${source.rail === 'shopify' ? 'Card' : 'wxDAI'}`} · {source.status.replaceAll('_', ' ')}</li>)}</ul></div> : null}
       </div>
-      <p>You can contribute more than once this month. Only the first $200 in cleared payments is proposed for shares; card payments count in the UTC month treasury settlement is attested. Contributions do not renew.</p>
+      <p>You can contribute more than once this month. Only the first $200 of pre-discount contribution credit is proposed for shares; card payments count in the UTC month treasury settlement is attested. Contributions do not renew.</p>
       <div className="control-group contribution-amount">
         <label htmlFor="member-amount">Contribution amount</label>
         <select id="member-amount" value={amountUSD} onChange={(event) => { checkoutRequestId.current = null; onAmountChange(Number(event.target.value)) }} disabled={busy}>
@@ -98,7 +98,7 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
         <article className="contribution-method">
           <WalletCards aria-hidden="true" size={24} />
           <h3>wxDAI <span>· Gnosis</span></h3>
-          <p>Send wxDAI directly to the RaidGuild Safe.</p>
+          <p>Send wxDAI directly to the RaidGuild Safe. {wxDaiDiscountEnabled ? `New quotes: pay ${(amountUSD * 0.97).toFixed(2)} wxDAI for $${amountUSD} before the $200 share cap (3% off). Existing quotes keep their original price.` : 'The exact amount is fixed when you prepare a transfer.'}</p>
           <Link className="button button--outline" href={wxdaiHref}>{showPrototypeControls ? 'Preview transfer' : 'Pay with wxDAI'} <ExternalLink aria-hidden="true" size={16} /></Link>
         </article>
       </div>

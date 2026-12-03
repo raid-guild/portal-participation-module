@@ -14,17 +14,18 @@ export async function GET() {
 
   const report = await getAdminParticipationReport()
   const rows = [
-    ['portal_user_id', 'participant', 'wallets', 'rg_balance', 'cleared_usd', 'share_eligible_usd', 'above_cap_usd', 'discounted_shares', 'status'],
+    ['portal_user_id', 'participant', 'wallets', 'rg_balance', 'cleared_usd', 'share_eligible_usd', 'above_cap_usd', 'discounted_shares', 'status', 'share_credit_usd'],
     ...report.rows.map((row) => [
       row.portalUserId,
       row.displayName,
       row.wallets.join(' '),
       row.balance,
-      (row.amountMinorUnits / 100).toFixed(2),
+      (row.actualPaidMinorUnits / 100).toFixed(2),
       (row.shareEligibleMinorUnits / 100).toFixed(2),
       (row.aboveCapMinorUnits / 100).toFixed(2),
       row.shares,
       row.status,
+      (row.amountMinorUnits / 100).toFixed(2),
     ]),
   ]
   const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n')

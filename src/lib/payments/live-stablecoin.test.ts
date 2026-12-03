@@ -2,6 +2,7 @@ import { encodeFunctionData, parseAbi } from 'viem'
 import { describe, expect, it } from 'vitest'
 
 import { deriveCapabilities } from '../domain/participation'
+import { quoteMemberWxdai } from './member-contribution-pricing'
 import { validateTransferCall, verifyDirectWxDaiTransfer, type ChainReader } from './verify-transfer'
 
 const abi = parseAbi(['function transfer(address to, uint256 value) returns (bool)'])
@@ -57,6 +58,28 @@ describe('live wxDAI transfer validation', () => {
       .toMatchObject({ status: 'confirming', confirmations: 11 })
     expect(await verifyDirectWxDaiTransfer(reader(), hash, intent, 12))
       .toMatchObject({ status: 'confirmed', confirmations: 12, blockHash })
+  })
+
+  it('verifies the exact discounted quote without repricing outstanding full-price transfers', async () => {
+    const fullPrice = quoteMemberWxdai('member_share_200', false)
+    const discounted = quoteMemberWxdai('member_share_200', true)
+    const evidenceFor = (amountAtomic: string) => reader({
+      transaction: { ...transaction, input: encodeFunctionData({ abi, functionName: 'transfer', args: [treasury, BigInt(amountAtomic)] }) },
+      receipt: { ...receipt, logs: [{ ...receipt.logs[0], data: `0x${BigInt(amountAtomic).toString(16)}` }] },
+    })
+
+    const discountedIntent = { ...intent, amountAtomic: discounted.amountAtomic }
+    const fullPriceIntent = { ...intent, amountAtomic: fullPrice.amountAtomic }
+    await expect(verifyDirectWxDaiTransfer(evidenceFor(discounted.amountAtomic), hash, discountedIntent, 12))
+      .resolves.toMatchObject({ status: 'confirmed' })
+    await expect(verifyDirectWxDaiTransfer(evidenceFor(fullPrice.amountAtomic), hash, discountedIntent, 12))
+      .rejects.toThrow('amount')
+    await expect(verifyDirectWxDaiTransfer(evidenceFor('193990000000000000000'), hash, discountedIntent, 12))
+      .rejects.toThrow('amount')
+    await expect(verifyDirectWxDaiTransfer(evidenceFor(discounted.amountAtomic), hash, fullPriceIntent, 12))
+      .rejects.toThrow('amount')
+    await expect(verifyDirectWxDaiTransfer(evidenceFor(fullPrice.amountAtomic), hash, fullPriceIntent, 12))
+      .resolves.toMatchObject({ status: 'confirmed' })
   })
 
   it('returns pending when the transaction is not yet indexed and accepts a mined-in-window transfer after intent expiry', async () => {

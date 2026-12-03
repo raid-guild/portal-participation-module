@@ -3,8 +3,9 @@ import { formatUnits } from 'viem'
 
 import { getLatestSuccessfulMembershipRun } from '../dao/membership'
 import { getDatabase } from '../db/client'
-import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionSettlements, paymentObservations, payments, users, walletLinks } from '../db/schema'
+import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments, users, walletLinks } from '../db/schema'
 import { projectMonthlyShareCredit, type ClearedSource } from '../payments/monthly-share-credit'
+import { verifiedMemberWxdaiQuote } from '../payments/member-contribution-pricing'
 
 export const DISCOUNTED_SHARE_PRICE_MINOR_UNITS = 250
 export const MAX_MEMBER_PAYMENT_MINOR_UNITS = 20_000
@@ -38,8 +39,12 @@ export async function getAdminParticipationReport(now = new Date()) {
       : Promise.resolve([]),
   ])
   const intentIds = confirmedPayments.map((payment) => payment.intentId).filter((id): id is string => Boolean(id))
-  const observations = intentIds.length ? await database.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)) : []
+  const [observations, intents] = intentIds.length ? await Promise.all([
+    database.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)),
+    database.select().from(paymentIntents).where(inArray(paymentIntents.id, intentIds)),
+  ]) : [[], []]
   const observationByIntent = new Map(observations.map((observation) => [observation.intentId, observation]))
+  const intentById = new Map(intents.map((intent) => [intent.id, intent]))
   const checkoutById = new Map(liveCheckouts.map((checkout) => [checkout.id, checkout]))
   const clearedByUser = new Map<string, ClearedSource[]>()
   const addSource = (userId: string, source: ClearedSource) => clearedByUser.set(userId, [...(clearedByUser.get(userId) ?? []), source])
@@ -47,7 +52,11 @@ export async function getAdminParticipationReport(now = new Date()) {
     const observation = payment.intentId ? observationByIntent.get(payment.intentId) : undefined
     if (!payment.planKey.startsWith('member_share_') || payment.provider !== 'gnosis-wxdai-direct' || payment.chainId !== 100 || !payment.transactionHash ||
       observation?.status !== 'confirmed' || !observation.minedAt || observation.transactionHash.toLowerCase() !== payment.transactionHash.toLowerCase()) continue
-    addSource(payment.userId, { id: payment.id, rail: 'wxdai', amountMinor: payment.amountMinorUnits,
+    const intent = payment.intentId ? intentById.get(payment.intentId) : undefined
+    const quote = intent && verifiedMemberWxdaiQuote(intent, payment)
+    if (!quote) continue
+    addSource(payment.userId, { id: payment.id, rail: 'wxdai', amountMinor: quote.shareCreditMinorUnits,
+      ...(quote.pricingPolicyVersion ? { paidMinor: quote.paidMinorUnits } : {}),
       clearedAt: observation.minedAt.toISOString(), evidence: payment.transactionHash })
   }
   for (const settlement of cardSettlements) {
@@ -63,6 +72,7 @@ export async function getAdminParticipationReport(now = new Date()) {
     const userSnapshots = snapshots.filter((snapshot) => snapshot.userId === user.id && userWallets.some((wallet) => wallet.id === snapshot.walletLinkId && wallet.address.toLowerCase() === snapshot.walletAddress.toLowerCase()))
     const credit = projectMonthlyShareCredit(periodKey, clearedByUser.get(user.id) ?? [], [])
     const amountMinorUnits = credit.clearedMinor
+    const actualPaidMinorUnits = credit.sources.reduce((sum, source) => sum + (source.paidMinor ?? source.amountMinor), 0)
     const eligibleSnapshot = userSnapshots.find((snapshot) => snapshot.eligible && BigInt(snapshot.shareBalanceRaw) >= 100n * 10n ** 18n)
     const largestBalance = userSnapshots.reduce(
       (largest, snapshot) => BigInt(snapshot.shareBalanceRaw) > largest ? BigInt(snapshot.shareBalanceRaw) : largest,
@@ -84,6 +94,7 @@ export async function getAdminParticipationReport(now = new Date()) {
 
     return {
       amountMinorUnits,
+      actualPaidMinorUnits,
       shareEligibleMinorUnits: credit.eligibleMinor,
       aboveCapMinorUnits: credit.excessMinor,
       balance: formatUnits(largestBalance, run?.tokenDecimals ?? 18),

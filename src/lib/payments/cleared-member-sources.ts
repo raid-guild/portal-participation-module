@@ -1,8 +1,9 @@
 import { and, eq, gte, inArray, lt } from 'drizzle-orm'
 
 import { getDatabase } from '../db/client'
-import { memberContributionCheckouts, memberContributionSettlements, paymentObservations, payments } from '../db/schema'
+import { memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments } from '../db/schema'
 import type { ClearedSource } from './monthly-share-credit'
+import { verifiedMemberWxdaiQuote } from './member-contribution-pricing'
 
 // Load once for a set of members; the same evidence gates feed the private
 // monthly credit and the opted-in leaderboard.
@@ -13,8 +14,9 @@ export async function loadClearedMemberSources(userIds: string[], periodKey: str
   const start = new Date(`${periodKey}-01T00:00:00.000Z`)
   const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1))
   const [paymentRows, settlements] = await Promise.all([
-    database.select({ payment: payments, observation: paymentObservations }).from(payments)
+    database.select({ payment: payments, observation: paymentObservations, intent: paymentIntents }).from(payments)
       .innerJoin(paymentObservations, eq(payments.intentId, paymentObservations.intentId))
+      .innerJoin(paymentIntents, eq(payments.intentId, paymentIntents.id))
       .where(and(inArray(payments.userId, userIds), eq(payments.status, 'confirmed'), eq(payments.rail, 'stablecoin_direct'),
         gte(paymentObservations.minedAt, start), lt(paymentObservations.minedAt, end))),
     database.select().from(memberContributionSettlements).where(and(inArray(memberContributionSettlements.userId, userIds),
@@ -27,11 +29,14 @@ export async function loadClearedMemberSources(userIds: string[], periodKey: str
     : []
   const checkoutById = new Map(liveCheckouts.map((checkout) => [checkout.id, checkout]))
   const add = (userId: string, source: ClearedSource) => result.set(userId, [...(result.get(userId) ?? []), source])
-  for (const { payment, observation } of paymentRows) {
+  for (const { payment, observation, intent } of paymentRows) {
     if (payment.provider !== 'gnosis-wxdai-direct' || payment.chainId !== 100 || !payment.transactionHash ||
       !payment.planKey.startsWith('member_share_') || !payment.intentId) continue
     if (observation.status !== 'confirmed' || observation.chainId !== 100 || !observation.minedAt || observation.transactionHash.toLowerCase() !== payment.transactionHash.toLowerCase()) continue
-    add(payment.userId, { id: payment.id, rail: 'wxdai', amountMinor: payment.amountMinorUnits,
+    const quote = verifiedMemberWxdaiQuote(intent, payment)
+    if (!quote) continue
+    add(payment.userId, { id: payment.id, rail: 'wxdai', amountMinor: quote.shareCreditMinorUnits,
+      ...(quote.pricingPolicyVersion ? { paidMinor: quote.paidMinorUnits } : {}),
       clearedAt: observation.minedAt.toISOString(), evidence: payment.transactionHash.toLowerCase() })
   }
   for (const settlement of settlements) {

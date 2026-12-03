@@ -18,6 +18,7 @@ const transferAbi = parseAbi(['function transfer(address to, uint256 value) retu
 type PaymentIntent = {
   amountAtomic: string
   amountMinorUnits: number
+  shareCreditMinorUnits: number
   chainId: number
   expectedSender: string
   expiresAt: string
@@ -44,9 +45,10 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
   const [confirmations, setConfirmations] = useState(0)
   const [required, setRequired] = useState(12)
   const [trackingIntentId, setTrackingIntentId] = useState('')
-  const [recoverableIntents, setRecoverableIntents] = useState<Array<{ id: string; createdAt: string; amountMinorUnits: number }>>([])
+  const [recoverableIntents, setRecoverableIntents] = useState<Array<{ id: string; createdAt: string; amountMinorUnits: number; shareCreditMinorUnits?: number }>>([])
   const [error, setError] = useState('')
-  const shares = isMember ? amount / MEMBER_SUBSCRIPTION_SHARE_PRICE_USD : 0
+  const shares = isMember ? (intent?.shareCreditMinorUnits ?? amount * 100) / 100 / MEMBER_SUBSCRIPTION_SHARE_PRICE_USD : 0
+  const quotedPaidMinor = intent?.amountMinorUnits ?? amount * 100
 
   useEffect(() => {
     let canceled = false
@@ -205,7 +207,9 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
       <section className="web3-grid">
         <article className="section-card web3-payment-card">
           <span className="eyebrow">Payment amount</span>
-          <div className="web3-amount"><strong>{amount}.00</strong><span>wxDAI</span></div>
+          <div className="web3-amount"><strong>{intent ? (quotedPaidMinor / 100).toFixed(2) : '—'}</strong><span>wxDAI</span></div>
+          {!intent ? <p>Prepare the transfer to see your exact wxDAI price.</p> : null}
+          {intent?.shareCreditMinorUnits !== undefined ? <p>${(intent.shareCreditMinorUnits / 100).toFixed(2)} contribution credit before the $200 monthly cap{intent.shareCreditMinorUnits > intent.amountMinorUnits ? ` · save ${((intent.shareCreditMinorUnits - intent.amountMinorUnits) / 100).toFixed(2)} wxDAI (3%)` : ''}</p> : null}
           {isMember && !intent ? <><label className="range-label" htmlFor="live-member-amount"><span>Monthly amount</span><strong>${amount}</strong></label><input id="live-member-amount" max="200" min="20" onChange={(event) => setAmount(Number(event.target.value))} step="20" type="range" value={amount} /></> : null}
           <p className="fine-print">Manual payment for the current month. No token approval or automatic renewal is requested.</p>
           {isMember ? <div className="web3-discount"><StatusPill tone="signal">Proposed 50% discount</StatusPill><span><strong>{shares} RG estimated</strong> for review in a manual DAO proposal, subject to DAO approval and execution</span></div> : <div className="web3-discount"><span>Cohort participation is free.</span></div>}
@@ -215,7 +219,7 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
           <div className="section-heading"><div><span className="eyebrow">Portal-verified payer</span><h2>{account ? shorten(account) : 'Connect your wallet'}</h2></div><Wallet size={25} /></div>
           <p>The connected address must match the verified wallet supplied by Portal. The server validates it again from the transaction.</p>
           {!intent && status !== 'needs_review' ? <button className="button button--primary" disabled={status === 'preparing'} onClick={prepare} type="button"><Wallet size={16} /> {status === 'preparing' ? 'Preparing…' : 'Connect and prepare'}</button> : null}
-          {intent && status === 'ready' ? <button className="button button--primary" onClick={sendTransfer} type="button">Send {amount} wxDAI</button> : null}
+          {intent && status === 'ready' ? <button className="button button--primary" onClick={sendTransfer} type="button">Send {(intent.amountMinorUnits / 100).toFixed(2)} wxDAI</button> : null}
           {status === 'signing' ? <p><RefreshCw className="spin-icon" size={18} /> Confirm the transfer in your wallet.</p> : null}
           {error ? <div className="transaction-gate"><TriangleAlert size={18} /> {error}</div> : null}
         </article>
@@ -227,7 +231,7 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
         {status === 'confirmed' ? <div className="verified-receipt"><CheckCircle2 size={32} /><span><strong>Payment independently verified</strong><small>This record can be reviewed for a manual DAO share proposal. No shares are issued by this payment.</small></span><Link className="text-action" href="/">Return to dashboard</Link></div> : null}
         {status === 'needs_review' ? <div className="transaction-gate"><TriangleAlert size={18} /><span>Verification found a payment exception. Do not submit another transfer. Contact a RaidGuild app admin with your transaction hash; no shares will be proposed while this is under review.</span></div> : null}
         {transactionHash && status === 'idle' ? <button className="button button--primary" onClick={() => verify(trackingIntentId, transactionHash)} type="button">Retry verification</button> : null}
-        {recoverableIntents.length > 0 && !transactionHash && status === 'idle' ? <div className="transaction-simulation"><p>Already sent wxDAI? Select the original intent and paste the Gnosis transaction hash. Only an exact, in-window transfer can be credited.</p><label htmlFor="recovery-intent">Original payment intent</label><select id="recovery-intent" onChange={(event) => setTrackingIntentId(event.target.value)} value={trackingIntentId}>{recoverableIntents.map((item) => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString()} · {item.amountMinorUnits / 100} wxDAI</option>)}</select><label htmlFor="recovery-hash">Transaction hash</label><input id="recovery-hash" onChange={(event) => setRecoveryHash(event.target.value.trim())} placeholder="0x…" value={recoveryHash} /><button className="button button--primary" onClick={recoverSubmittedTransfer} type="button">Verify existing transfer</button></div> : null}
+        {recoverableIntents.length > 0 && !transactionHash && status === 'idle' ? <div className="transaction-simulation"><p>Already sent wxDAI? Select the original intent and paste the Gnosis transaction hash. Only an exact, in-window transfer can be credited.</p><label htmlFor="recovery-intent">Original payment intent</label><select id="recovery-intent" onChange={(event) => setTrackingIntentId(event.target.value)} value={trackingIntentId}>{recoverableIntents.map((item) => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString()} · {(item.amountMinorUnits / 100).toFixed(2)} wxDAI · ${((item.shareCreditMinorUnits ?? item.amountMinorUnits) / 100).toFixed(2)} pre-cap credit</option>)}</select><label htmlFor="recovery-hash">Transaction hash</label><input id="recovery-hash" onChange={(event) => setRecoveryHash(event.target.value.trim())} placeholder="0x…" value={recoveryHash} /><button className="button button--primary" onClick={recoverSubmittedTransfer} type="button">Verify existing transfer</button></div> : null}
         {status === 'idle' || status === 'preparing' || status === 'ready' || status === 'signing' ? <p>Prepare the intent and approve the exact wxDAI transfer. The app cannot move funds without your wallet signature.</p> : null}
       </section>
     </main>

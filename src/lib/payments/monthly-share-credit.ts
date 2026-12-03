@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { getDatabase } from '../db/client'
 import { memberContributionCheckouts, memberContributionSettlements, paymentIntents } from '../db/schema'
 import { loadClearedMemberSources } from './cleared-member-sources'
+import { interpretMemberWxdaiQuote } from './member-contribution-pricing'
 
 export const MONTHLY_SHARE_CREDIT_CAP_MINOR = 20_000
 export const MEMBER_SHARE_PRICE_MINOR = 250
@@ -11,11 +12,12 @@ export type ClearedSource = {
   id: string
   rail: 'wxdai' | 'shopify'
   amountMinor: number
+  paidMinor?: number
   clearedAt: string
   evidence: string
 }
 
-export type PendingSource = { id: string; rail: 'wxdai' | 'shopify'; amountMinor: number; status: string }
+export type PendingSource = { id: string; rail: 'wxdai' | 'shopify'; amountMinor: number; paidMinor?: number; status: string }
 
 export function projectMonthlyShareCredit(periodKey: string, cleared: ClearedSource[], pending: PendingSource[]) {
   const allocation = cleared.filter((source) => Number.isSafeInteger(source.amountMinor) && source.amountMinor > 0 &&
@@ -48,7 +50,9 @@ export async function getMonthlyMemberShareCredit(userId: string, periodKey: str
   const settledCheckoutIds = new Set(allSettlements.map((settlement) => settlement.checkoutId))
   const pending: PendingSource[] = [
     ...allIntents.filter((intent) => ['pending', 'observed'].includes(intent.status) && (!intent.expiresAt || intent.expiresAt > new Date()))
-      .map((intent) => ({ id: intent.id, rail: 'wxdai' as const, amountMinor: intent.amountMinorUnits, status: intent.status })),
+      .map((intent) => { const quote = interpretMemberWxdaiQuote(intent); return ({ id: intent.id, rail: 'wxdai' as const,
+        amountMinor: quote?.shareCreditMinorUnits ?? intent.amountMinorUnits,
+        ...(quote?.pricingPolicyVersion ? { paidMinor: quote.paidMinorUnits } : {}), status: intent.status }) }),
     ...allCheckouts.filter((checkout) => !settledCheckoutIds.has(checkout.id) && ['creating', 'pending', 'captured', 'needs_review', 'disputed'].includes(checkout.status))
       .map((checkout) => ({ id: checkout.id, rail: 'shopify' as const, amountMinor: checkout.amountMinor,
         status: checkout.status === 'captured' ? 'awaiting_treasury_settlement' : checkout.status })),

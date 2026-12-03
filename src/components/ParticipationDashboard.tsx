@@ -46,12 +46,15 @@ type ParticipationDashboardProps = {
   monthlyCredit?: Awaited<ReturnType<typeof getMonthlyMemberShareCredit>>
   paymentHistory?: ReactNode
   approvedMetrics?: ReactNode
+  wxDaiDiscountEnabled?: boolean
 }
 
-export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics }: ParticipationDashboardProps) {
+export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics, wxDaiDiscountEnabled = false }: ParticipationDashboardProps) {
   const [personaKey, setPersonaKey] = useState<MockPersonaKey>('member')
   const [billingStatus, setBillingStatus] = useState<BillingStatus>(initial?.billingStatus ?? 'active')
-  const [memberAmount, setMemberAmount] = useState(initial ? initial.amountUSD || 20 : 80)
+  // The selector prepares a new contribution; prior amounts paid may be
+  // discounted or cumulative and are not necessarily valid denominations.
+  const [memberAmount, setMemberAmount] = useState(initial ? 20 : 80)
   const mockPersona = mockPersonas[personaKey]
   const persona = initial
     ? {
@@ -185,6 +188,7 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
         amountUSD={memberAmount}
         onAmountChange={setMemberAmount}
         paymentHistory={paymentHistory}
+        wxDaiDiscountEnabled={wxDaiDiscountEnabled}
       />
       {isMember && !showPrototypeControls ? <p className="leaderboard-link"><a className="text-action" href="/leaderboard">View member contributions <ArrowRight aria-hidden="true" size={17} /></a></p> : null}
       {approvedMetrics}

@@ -40,6 +40,7 @@ export type RedirectPaymentSession = {
 
 export type OnchainPaymentSession = {
   amountAtomic: string
+  amountMinorUnits: number
   chainId: number
   decimals: number
   expectedSender: string

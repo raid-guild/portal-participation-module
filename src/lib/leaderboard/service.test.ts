@@ -12,6 +12,8 @@ describe('member contribution leaderboard projection', () => {
     expect(countedContributionAmount([2000, 2000, 17000])).toBe(20000)
     expect(countedContributionAmount([2000, 4000])).toBe(6000)
     expect(countedContributionAmount([0, -2000])).toBe(0)
+    // The public member board ranks actual money paid, not the uplifted share-credit quote.
+    expect(countedContributionAmount([19400])).toBe(19400)
   })
 
   it('never uses email or wallet address as a display name', () => {

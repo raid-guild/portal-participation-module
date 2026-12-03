@@ -6,6 +6,7 @@ export type CheckoutHistoryCandidate = {
   requiredConfirmations: number
   createdAt: string
   amountMinorUnits: number
+  shareCreditMinorUnits?: number
 }
 
 export function selectCheckoutRecovery(items: CheckoutHistoryCandidate[]) {

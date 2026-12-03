@@ -5,6 +5,7 @@ export function PaymentHistory({ items }: { items: PaymentHistoryItem[] }) {
     <h3>wxDAI · Gnosis</h3>
     {items.length ? <div className="capability-list">{items.map((item) => <div className="capability-row" key={item.id}>
       <span><strong>{(item.amountMinorUnits / 100).toFixed(2)} {item.asset} · {item.periodKey}</strong>
+        {item.shareCreditMinorUnits !== item.amountMinorUnits ? <small>${(item.shareCreditMinorUnits / 100).toFixed(2)} contribution credit before the monthly cap</small> : null}
         <small>{item.status === 'confirmed' ? `Verified ${item.confirmedAt ? new Date(item.confirmedAt).toLocaleString() : ''}` : `${item.status} · ${item.confirmations}/${item.requiredConfirmations} confirmations`}</small>
         {item.transactionHash ? <small><a href={`https://gnosisscan.io/tx/${item.transactionHash}`} rel="noreferrer" target="_blank">View Gnosis transaction</a></small> : null}
         {item.transactionHash ? <small>Payer {item.payer} · Treasury {item.treasury}</small> : null}

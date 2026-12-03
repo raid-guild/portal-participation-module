@@ -1,5 +1,5 @@
-import { getPaymentPlan } from './plans'
 import type { PaymentAdapter, PaymentEvent, PaymentSession, PaymentSessionRequest } from './types'
+import { quoteMemberWxdai, WXDAI_DISCOUNT_POLICY } from './member-contribution-pricing'
 
 export const GNOSIS_CHAIN_ID = 100
 export const RAIDGUILD_TREASURY = '0x181eBDB03cb4b54F4020622F1B0EAcd67A8C63aC'
@@ -28,17 +28,19 @@ export class StablecoinDirectAdapter implements PaymentAdapter {
       throw new Error('A valid payer wallet is required for direct stablecoin payment.')
     }
 
-    const plan = getPaymentPlan(request.planKey)
-    const amountAtomic = BigInt(plan.amount.minorUnits) * 10n ** 16n
+    const discounted = process.env.WXDAI_MEMBER_DISCOUNT_ENABLED === 'true'
+    const quote = quoteMemberWxdai(request.planKey, discounted)
 
     return {
-      amountAtomic: amountAtomic.toString(),
+      amountAtomic: quote.amountAtomic,
+      amountMinorUnits: quote.paidMinorUnits,
       chainId: GNOSIS_CHAIN_ID,
       decimals: WXDAI_DECIMALS,
       expectedSender: request.expectedWalletAddress,
       expiresAt: new Date(Date.now() + PAYMENT_WINDOW_MS).toISOString(),
       kind: 'onchain_transfer',
-      providerReference: `wxdai_${request.portalUserID}_${request.planKey}_${Date.now()}`,
+      providerReference: discounted ? `${WXDAI_DISCOUNT_POLICY}:${request.portalUserID}:${request.planKey}:${Date.now()}` :
+        `wxdai_${request.portalUserID}_${request.planKey}_${Date.now()}`,
       rail: this.rail,
       recipient: RAIDGUILD_TREASURY,
       tokenAddress: WXDAI_ADDRESS,

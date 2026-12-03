@@ -24,6 +24,7 @@ import type { PaymentPlanKey } from './types'
 import { TransferEvidenceError, verifyDirectWxDaiTransfer } from './verify-transfer'
 import { confirmedEvidenceException, FINALITY_RECHECK_DAYS, FINALITY_RECHECK_INTERVAL_MS } from './finality'
 import { lockMemberAllowance } from './monthly-allowance'
+import { interpretMemberWxdaiQuote } from './member-contribution-pricing'
 
 export { validateTransferCall } from './verify-transfer'
 
@@ -83,7 +84,7 @@ export async function createLivePaymentIntent(userId: string, requestedPlanKey: 
     }
     const [created] = await transactionDb.insert(paymentIntents).values({
       amountAtomic: session.amountAtomic,
-      amountMinorUnits: plan.amount.minorUnits,
+      amountMinorUnits: session.amountMinorUnits,
       chainId: session.chainId,
       currency: plan.amount.currency,
       expectedSender: getAddress(session.expectedSender),
@@ -330,9 +331,13 @@ function requiredConfirmations() {
 }
 
 function publicIntent(intent: typeof paymentIntents.$inferSelect) {
+  const quote = interpretMemberWxdaiQuote(intent)
   return {
     amountAtomic: intent.amountAtomic!,
     amountMinorUnits: intent.amountMinorUnits,
+    shareCreditMinorUnits: quote?.shareCreditMinorUnits ?? intent.amountMinorUnits,
+    discountMinorUnits: quote ? quote.shareCreditMinorUnits - quote.paidMinorUnits : 0,
+    pricingPolicyVersion: quote?.pricingPolicyVersion ?? null,
     chainId: intent.chainId!,
     expectedSender: intent.expectedSender!,
     expiresAt: intent.expiresAt!.toISOString(),

@@ -14,6 +14,17 @@ describe('monthly member share credit', () => {
     ])
   })
 
+  it('applies the cap to pre-discount credit across mixed card and wxDAI payments', () => {
+    const value = projectMonthlyShareCredit('2026-12', [
+      { id: 'card', rail: 'shopify', amountMinor: 10000, clearedAt: '2026-12-02T00:00:00.000Z', evidence: 'card' },
+      { id: 'wxdai', rail: 'wxdai', amountMinor: 12000, paidMinor: 11640,
+        clearedAt: '2026-12-03T00:00:00.000Z', evidence: 'chain' },
+    ], [])
+    expect(value).toMatchObject({ eligibleMinor: 20000, excessMinor: 2000, proposedShares: 80 })
+    expect(value.sources.find((source) => source.id === 'wxdai')).toMatchObject({ paidMinor: 11640,
+      amountMinor: 12000, eligibleMinor: 10000, excessMinor: 2000 })
+  })
+
   it('uses settled month, not the month an invoice was created or captured', () => {
     const card = { id: 'card', rail: 'shopify' as const, amountMinor: 2000, clearedAt: '2027-01-02T12:00:00.000Z', evidence: 'capture-hash' }
     expect(projectMonthlyShareCredit('2026-12', [card], [{ id: card.id, rail: 'shopify', amountMinor: 2000, status: 'awaiting_treasury_settlement' }]))

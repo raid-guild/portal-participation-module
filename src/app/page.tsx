@@ -43,6 +43,7 @@ export default async function HomePage() {
         monthlyCredit={monthlyCredit ?? undefined}
         paymentHistory={session ? <PaymentHistory items={paymentHistory} /> : null}
         approvedMetrics={session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
+        wxDaiDiscountEnabled={process.env.WXDAI_MEMBER_DISCOUNT_ENABLED === 'true'}
       />
     </AppShell>
   )

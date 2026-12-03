@@ -6,10 +6,11 @@ import { getDatabase } from '../db/client'
 import {
   appRoleAssignments, auditEvents, daoMembershipRuns, daoMembershipSnapshots,
   issuanceReviewDecisions, issuanceReviewSnapshots, issuanceReviewSources,
-  memberContributionCheckouts, memberContributionSettlements, paymentObservations, payments, walletLinks,
+  memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments, walletLinks,
 } from '../db/schema'
 import { canonicalSha256 } from '../immutable/canonical'
 import { buildIssuancePayloadV2, getIssuancePolicy, issuancePayloadHash, issuanceSourceManifest, periodCutoff, type IssuanceInput, type IssuancePayload, type IssuanceCreditSource } from './build'
+import { verifiedMemberWxdaiQuote } from '../payments/member-contribution-pricing'
 
 export class IssuanceReviewError extends Error {
   constructor(message: string, readonly status = 409) { super(message) }
@@ -54,24 +55,33 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
     transaction.select().from(walletLinks),
   ])
   const intentIds = allPayments.map((payment) => payment.intentId).filter((id): id is string => Boolean(id))
-  const observations = intentIds.length ? await transaction.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)) : []
+  const [observations, intents] = intentIds.length ? await Promise.all([
+    transaction.select().from(paymentObservations).where(inArray(paymentObservations.intentId, intentIds)),
+    transaction.select().from(paymentIntents).where(inArray(paymentIntents.id, intentIds)),
+  ]) : [[], []]
   const observationByIntent = new Map(observations.map((observation) => [observation.intentId, observation]))
+  const intentById = new Map(intents.map((intent) => [intent.id, intent]))
   const checkoutById = new Map(checkouts.map((checkout) => [checkout.id, checkout]))
   const sources: IssuanceCreditSource[] = allPayments.filter((payment) => payment.planKey.startsWith('member_share_')).map((payment) => {
     const observation = payment.intentId ? observationByIntent.get(payment.intentId) : undefined
+    const intent = payment.intentId ? intentById.get(payment.intentId) : undefined
+    const quote = intent && verifiedMemberWxdaiQuote(intent, payment)
     const minedAt = observation?.minedAt?.toISOString() ?? null
     const valid = payment.status === 'confirmed' && payment.rail === 'stablecoin_direct' && payment.provider === 'gnosis-wxdai-direct' &&
       payment.chainId === 100 && Boolean(payment.transactionHash) && Boolean(payment.blockNumber) &&
-      observation?.status === 'confirmed' && observation.transactionHash.toLowerCase() === payment.transactionHash?.toLowerCase()
+      observation?.status === 'confirmed' && observation.transactionHash.toLowerCase() === payment.transactionHash?.toLowerCase() && Boolean(quote)
     return {
       id: payment.id, rail: 'wxdai', userId: payment.userId,
       periodKey: minedAt?.slice(0, 7) ?? payment.periodKey, planKey: payment.planKey,
-      status: valid ? 'confirmed' : 'contested', amountMinorUnits: payment.amountMinorUnits,
+      status: valid ? 'confirmed' : 'contested', amountMinorUnits: quote?.shareCreditMinorUnits ?? payment.amountMinorUnits,
+      ...(quote?.pricingPolicyVersion ? { paidMinorUnits: quote.paidMinorUnits, pricingPolicyVersion: quote.pricingPolicyVersion } : {}),
       currency: payment.currency, clearedAt: minedAt,
       evidence: valid ? payment.transactionHash : null,
       evidenceHash: canonicalSha256({ paymentId: payment.id, status: payment.status, transactionHash: payment.transactionHash,
         blockNumber: payment.blockNumber?.toString(), observationStatus: observation?.status, blockHash: observation?.blockHash,
-        minedAt }),
+        minedAt, ...(quote?.pricingPolicyVersion ? { pricingPolicyVersion: quote.pricingPolicyVersion,
+          providerReference: intent?.providerReference, paidMinorUnits: quote.paidMinorUnits,
+          shareCreditMinorUnits: quote.shareCreditMinorUnits, amountAtomic: payment.amountAtomic } : {}) }),
     } as IssuanceCreditSource
   })
   for (const settlement of settlements) {

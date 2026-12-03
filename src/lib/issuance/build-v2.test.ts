@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { buildIssuancePayloadV2, issuancePayloadHash, issuanceSourceManifest, type IssuanceCreditSource, type IssuanceInput } from './build'
+import { WXDAI_DISCOUNT_POLICY } from '../payments/member-contribution-pricing'
 
 const wallet = '0x1111111111111111111111111111111111111111'
 const input: Omit<IssuanceInput, 'payments'> = {
@@ -24,6 +25,27 @@ const sources: IssuanceCreditSource[] = [
 ]
 
 describe('frozen capped mixed-rail review', () => {
+  it('preserves the pre-discount frozen payload hash for legacy sources', () => {
+    expect(issuancePayloadHash(buildIssuancePayloadV2({ ...input, sources })))
+      .toBe('9b21dd38be94cb1d5a86f75adbe84a1c6ebc93a4ee2908324fc953a6277f87a7')
+  })
+
+  it('credits nominal amount after verified discount and rejects incomplete policy metadata', () => {
+    const discounted: IssuanceCreditSource = { ...sources[0], amountMinorUnits: 20000, planKey: 'member_share_200',
+      paidMinorUnits: 19400, pricingPolicyVersion: WXDAI_DISCOUNT_POLICY }
+    const discountedPolicy = { ...input.policy, version: 'dao-approved-v2+wxdai-discount-v1' }
+    const review = buildIssuancePayloadV2({ ...input, policy: discountedPolicy, sources: [discounted] })
+    expect(review.included[0]).toMatchObject({ amountMinorUnits: 20000, shareAmountRaw: (80n * 10n ** 18n).toString() })
+    expect(review.creditSources[0]).toMatchObject({ paidMinorUnits: 19400, amountMinorUnits: 20000 })
+    expect(buildIssuancePayloadV2({ ...input, sources: [discounted] }).blockers)
+      .toContain('DAO-approved wxDAI discount issuance policy is not configured.')
+    expect(issuancePayloadHash(review)).not.toBe(issuancePayloadHash(buildIssuancePayloadV2({ ...input, policy: discountedPolicy,
+      sources: [{ ...discounted, evidenceHash: 'tampered-quote' }] })))
+    expect(buildIssuancePayloadV2({ ...input, policy: discountedPolicy, sources: [{ ...discounted, pricingPolicyVersion: undefined }] }).blockers)
+      .toContain('Unresolved source evidence requires independent review.')
+    expect(buildIssuancePayloadV2({ ...input, policy: discountedPolicy, sources: [{ ...discounted, paidMinorUnits: undefined }] }).blockers)
+      .toContain('Unresolved source evidence requires independent review.')
+  })
   it('allocates the $200 cap deterministically without discarding excess or card evidence', () => {
     const first = buildIssuancePayloadV2({ ...input, sources })
     const second = buildIssuancePayloadV2({ ...input, sources: [...sources].reverse() })

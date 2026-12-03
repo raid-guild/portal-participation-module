@@ -2,11 +2,13 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 
 import { getDatabase } from '../db/client'
 import { paymentIntents, paymentObservations, payments } from '../db/schema'
+import { interpretMemberWxdaiQuote, verifiedMemberWxdaiQuote } from './member-contribution-pricing'
 
 export type PaymentHistoryItem = {
   id: string
   periodKey: string
   amountMinorUnits: number
+  shareCreditMinorUnits: number
   currency: string
   asset: string
   status: string
@@ -37,10 +39,12 @@ export async function getPaymentHistory(userId: string): Promise<PaymentHistoryI
   return intents.map((intent) => {
     const observation = observationsByIntent.get(intent.id)
     const payment = paymentsByIntent.get(intent.id)
+    const quote = payment ? verifiedMemberWxdaiQuote(intent, payment) : interpretMemberWxdaiQuote(intent)
     return {
       id: intent.id,
       periodKey: intent.periodKey,
       amountMinorUnits: intent.amountMinorUnits,
+      shareCreditMinorUnits: quote?.shareCreditMinorUnits ?? intent.amountMinorUnits,
       currency: intent.currency,
       asset: 'wxDAI',
       status: observation?.status === 'needs_review' || observation?.status === 'rejected'

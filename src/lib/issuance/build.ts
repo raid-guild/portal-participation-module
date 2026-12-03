@@ -1,4 +1,5 @@
 import { canonicalSha256 } from '../immutable/canonical'
+import { WXDAI_DISCOUNT_POLICY } from '../payments/member-contribution-pricing'
 
 export const SHARE_PRICE_MINOR_UNITS = 250
 export const MAX_MONTHLY_MINOR_UNITS = 20_000
@@ -42,6 +43,7 @@ export type IssuanceCreditSource = {
   id: string; rail: 'wxdai' | 'shopify'; userId: string; periodKey: string; planKey: string;
   status: string; amountMinorUnits: number; currency: string; clearedAt: string | null;
   evidence: string | null; evidenceHash: string
+  paidMinorUnits?: number; pricingPolicyVersion?: string
 }
 
 export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & { sources: IssuanceCreditSource[] }) {
@@ -61,6 +63,8 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
   const sourceRows = input.sources.filter((source) => source.planKey.startsWith('member_share_') &&
     (source.periodKey === input.periodKey || source.clearedAt?.slice(0, 7) === input.periodKey))
     .sort((a, b) => (a.clearedAt ?? '').localeCompare(b.clearedAt ?? '') || a.rail.localeCompare(b.rail) || a.id.localeCompare(b.id))
+  if (sourceRows.some((source) => source.pricingPolicyVersion === WXDAI_DISCOUNT_POLICY) &&
+    !input.policy.version.endsWith('+wxdai-discount-v1')) blockers.push('DAO-approved wxDAI discount issuance policy is not configured.')
   const seen = new Set<string>()
   const byUser = new Map<string, typeof sourceRows>()
   const creditSources: Array<IssuanceCreditSource & { eligibleMinorUnits: number; excessMinorUnits: number; reason: string | null }> = []
@@ -71,7 +75,10 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
       ? Number(source.planKey.slice('member_share_'.length)) * 100 : -1
     const valid = !seen.has(key) && source.status === 'confirmed' && source.currency === 'USD' &&
       planAmount === source.amountMinorUnits && source.clearedAt?.slice(0, 7) === input.periodKey &&
-      Date.parse(source.clearedAt) < cutoffMs && Boolean(source.evidence) && Boolean(source.evidenceHash)
+      Date.parse(source.clearedAt) < cutoffMs && Boolean(source.evidence) && Boolean(source.evidenceHash) &&
+      (source.pricingPolicyVersion === undefined ? source.paidMinorUnits === undefined :
+        (source.pricingPolicyVersion === WXDAI_DISCOUNT_POLICY && source.rail === 'wxdai' &&
+          source.paidMinorUnits === source.amountMinorUnits * 97 / 100))
     seen.add(key)
     if (!valid) {
       creditSources.push({ ...source, eligibleMinorUnits: 0, excessMinorUnits: 0, reason: 'unsupported_or_contested_evidence' })
