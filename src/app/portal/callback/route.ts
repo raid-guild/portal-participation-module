@@ -19,7 +19,9 @@ export async function GET(request: Request) {
   try {
     const claims = await verifyPortalLaunchToken(token)
     const session = await consumePortalLaunch(claims)
-    const response = NextResponse.redirect(appURL('/?auth=portal', requestURL), 303)
+    // The session cookie is host-only, so a callback must finish on the
+    // origin that received it, including during a callback domain change.
+    const response = new NextResponse(null, { status: 303, headers: { Location: '/?auth=portal' } })
 
     response.cookies.set(SESSION_COOKIE_NAME, session.token, {
       expires: session.expiresAt,
