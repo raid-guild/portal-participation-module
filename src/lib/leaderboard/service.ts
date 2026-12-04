@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, gte, lt } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, gte, lt, lte } from 'drizzle-orm'
 
 import { currentPeriodKey } from '../admin/report'
 import { getLatestSuccessfulMembershipRun, getMembershipConfig, GNOSIS_CHAIN_ID, MEMBERSHIP_THRESHOLD_SHARES } from '../dao/membership'
@@ -42,6 +42,7 @@ async function canonicalMemberIds(userIds: string[]): Promise<Set<string>> {
   }).from(daoMembershipSnapshots).innerJoin(walletLinks, eq(daoMembershipSnapshots.walletLinkId, walletLinks.id))
     .where(and(eq(daoMembershipSnapshots.runId, run.id), inArray(daoMembershipSnapshots.userId, userIds),
       eq(walletLinks.chainId, GNOSIS_CHAIN_ID), isNotNull(walletLinks.verifiedAt), isNull(walletLinks.revokedAt),
+      ...(process.env.MEMBERSHIP_AUTO_REFRESH_ENABLED === 'true' ? [lte(walletLinks.updatedAt, run.createdAt)] : []),
       eq(walletLinks.userId, daoMembershipSnapshots.userId)))
   return new Set(rows.filter((row) => row.eligible && row.snapshotAddress.toLowerCase() === row.walletAddress.toLowerCase() &&
     BigInt(row.balance) >= minimum).map((row) => row.userId))

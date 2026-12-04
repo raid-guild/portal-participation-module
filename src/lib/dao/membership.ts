@@ -1,4 +1,5 @@
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import {
   createPublicClient,
   getAddress,
@@ -11,6 +12,8 @@ import {
 import { gnosis } from 'viem/chains'
 
 import { getDatabase } from '../db/client'
+import type * as schema from '../db/schema'
+import { MembershipRefreshError, publicMembershipRefreshError } from './membership-errors'
 import {
   auditEvents,
   daoMembershipRuns,
@@ -22,6 +25,7 @@ export const GNOSIS_CHAIN_ID = 100
 export const DEFAULT_DAO_ADDRESS = '0xf02fd4286917270cb94fbc13a0f4e1ed76f7e986'
 export const DEFAULT_SHARES_TOKEN_ADDRESS = '0x372fc5a6b0B12aE174F09f6Fc849A83dE6b503B6'
 export const MEMBERSHIP_THRESHOLD_SHARES = 100n
+export const MIN_MEMBERSHIP_BALANCE_RAW = MEMBERSHIP_THRESHOLD_SHARES * 10n ** 18n
 
 const baalAbi = parseAbi(['function sharesToken() view returns (address)'])
 const erc20Abi = parseAbi([
@@ -40,8 +44,10 @@ export type MembershipConfig = {
 export function getMembershipConfig(): MembershipConfig {
   const confirmations = BigInt(process.env.GNOSIS_MEMBERSHIP_CONFIRMATIONS ?? '12')
   const thresholdShares = BigInt(process.env.RG_MEMBERSHIP_THRESHOLD ?? '100')
-  if (confirmations < 0n) throw new Error('GNOSIS_MEMBERSHIP_CONFIRMATIONS cannot be negative.')
-  if (thresholdShares < 1n) throw new Error('RG_MEMBERSHIP_THRESHOLD must be positive.')
+  if (confirmations < 0n) throw new MembershipRefreshError('GNOSIS_MEMBERSHIP_CONFIRMATIONS cannot be negative.')
+  if (thresholdShares < MEMBERSHIP_THRESHOLD_SHARES) {
+    throw new MembershipRefreshError('RG_MEMBERSHIP_THRESHOLD cannot be below 100 RG.')
+  }
 
   return {
     confirmations,
@@ -55,15 +61,22 @@ export function getMembershipConfig(): MembershipConfig {
 }
 
 export function isCanonicalMember(balanceRaw: bigint, thresholdRaw: bigint): boolean {
-  return balanceRaw >= thresholdRaw
+  return balanceRaw >= thresholdRaw && balanceRaw >= MIN_MEMBERSHIP_BALANCE_RAW
+}
+
+// Existing wallet-link timestamps may predate this worker. Keep the rollout
+// non-disruptive while it is disabled; the current-link/revocation checks still
+// apply in every caller.
+export function walletSnapshotIsCurrent(walletUpdatedAt: Date, runCreatedAt: Date): boolean {
+  return process.env.MEMBERSHIP_AUTO_REFRESH_ENABLED !== 'true' || walletUpdatedAt <= runCreatedAt
 }
 
 export async function refreshDaoMembership(
   initiatedBy: string,
-  dependencies?: { client?: PublicClient },
+  dependencies?: { client?: PublicClient; database?: NodePgDatabase<typeof schema>; assertLockHeld?: () => void },
 ) {
   const config = getMembershipConfig()
-  const database = getDatabase()
+  const database = dependencies?.database ?? getDatabase()
   const thresholdRaw = parseUnits(config.thresholdShares.toString(), 18)
   const [run] = await database
     .insert(daoMembershipRuns)
@@ -78,9 +91,11 @@ export async function refreshDaoMembership(
 
   try {
     const client =
-      dependencies?.client ?? createPublicClient({ chain: gnosis, transport: http(config.rpcUrl) })
+      dependencies?.client ?? createPublicClient({ chain: gnosis, transport: http(config.rpcUrl, { timeout: 15_000, retryCount: 1 }) })
+    const chainId = await client.getChainId()
+    if (chainId !== GNOSIS_CHAIN_ID) throw new MembershipRefreshError('Membership RPC is not on Gnosis chain.')
     const head = await client.getBlockNumber()
-    if (head < config.confirmations) throw new Error('Gnosis head is below the confirmation depth.')
+    if (head < config.confirmations) throw new MembershipRefreshError('Gnosis head is below the confirmation depth.')
     const cutoffBlockNumber = head - config.confirmations
     const block = await client.getBlock({ blockNumber: cutoffBlockNumber })
     const [contractSharesToken, tokenDecimals] = await Promise.all([
@@ -99,10 +114,10 @@ export async function refreshDaoMembership(
     ])
 
     if (getAddress(contractSharesToken) !== config.sharesTokenAddress) {
-      throw new Error('DAO sharesToken does not match the configured RG token.')
+      throw new MembershipRefreshError('DAO sharesToken does not match the configured RG token.')
     }
     if (tokenDecimals !== 18) {
-      throw new Error(`RG token decimals mismatch: expected 18, received ${tokenDecimals}.`)
+      throw new MembershipRefreshError('RG token decimals mismatch: expected 18.')
     }
 
     const wallets = await database
@@ -115,12 +130,16 @@ export async function refreshDaoMembership(
       .where(
         and(
           eq(walletLinks.chainId, GNOSIS_CHAIN_ID),
+          isNotNull(walletLinks.verifiedAt),
           isNull(walletLinks.revokedAt),
         ),
       )
 
-    const balances = await Promise.all(
-      wallets.map(async (wallet) => ({
+    const balances: Array<(typeof wallets)[number] & { balanceRaw: bigint }> = []
+    for (let offset = 0; offset < wallets.length; offset += 8) {
+      dependencies?.assertLockHeld?.()
+      const batch = wallets.slice(offset, offset + 8)
+      balances.push(...await Promise.all(batch.map(async (wallet) => ({
         ...wallet,
         balanceRaw: await client.readContract({
           abi: erc20Abi,
@@ -129,8 +148,14 @@ export async function refreshDaoMembership(
           blockNumber: cutoffBlockNumber,
           functionName: 'balanceOf',
         }),
-      })),
-    )
+      }))))
+    }
+
+    const finalBlock = await client.getBlock({ blockNumber: cutoffBlockNumber })
+    if (finalBlock.hash !== block.hash) {
+      throw new MembershipRefreshError('Confirmed Gnosis block changed during membership refresh.')
+    }
+    dependencies?.assertLockHeld?.()
 
     const completedAt = new Date()
     const eligibleCount = new Set(
@@ -185,11 +210,13 @@ export async function refreshDaoMembership(
       walletCount: balances.length,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown membership refresh error.'
-    await database
+    const message = publicMembershipRefreshError(error)
+    // The lock session may be gone. Mark only this run failed, without
+    // overwriting a success if the connection dropped during COMMIT.
+    await getDatabase()
       .update(daoMembershipRuns)
       .set({ completedAt: new Date(), error: message.slice(0, 2_000), status: 'failed' })
-      .where(eq(daoMembershipRuns.id, run.id))
+      .where(and(eq(daoMembershipRuns.id, run.id), eq(daoMembershipRuns.status, 'running')))
     throw error
   }
 }

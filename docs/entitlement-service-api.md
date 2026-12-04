@@ -48,6 +48,23 @@ stores every balance against one confirmed block number and hash. The threshold
 is 100 RG shares. Failed runs are retained and never replace the latest
 successful report source.
 
+With `MEMBERSHIP_AUTO_REFRESH_ENABLED=true`, the production Participation
+server checks for new or changed verified Gnosis wallet links about once a
+minute without waiting for an admin. It also refreshes the full snapshot about
+every 15 minutes to catch balance changes. A wallet newly verified in
+Portal must first arrive in a fresh **Launch Participation** handoff; an open
+Participation session cannot fetch new Portal wallet claims by itself. A wallet
+without matching current evidence stays pending until a successful run.
+Failed Gnosis reads do not replace the last successful run, and repeated
+launches do not create overlapping checks. This worker does not reconcile
+payments, publish Discord roles, or issue shares.
+If a verified link changes after an issuance review's pinned run, a later
+revalidation can mark the review stale; the frozen evidence is never rewritten.
+
+Enable this server-only flag on the Participation service and verify an
+automatic successful run in Admin. The existing manual **Refresh chain data**
+button remains available and shares the same lock.
+
 The monthly admin CSV joins that snapshot to confirmed payment records. It is a
 review artifact only and has no contract key or mint permission. For an initial
 or emergency server-side refresh, run `pnpm dao:refresh ops:<operator>`.

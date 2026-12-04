@@ -1,9 +1,9 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { currentPeriodKey } from '../admin/report'
-import { getLatestSuccessfulMembershipRun } from '../dao/membership'
+import { getLatestSuccessfulMembershipRun, GNOSIS_CHAIN_ID, isCanonicalMember, walletSnapshotIsCurrent } from '../dao/membership'
 import { getDatabase } from '../db/client'
-import { daoMembershipSnapshots, payments } from '../db/schema'
+import { daoMembershipSnapshots, payments, walletLinks } from '../db/schema'
 import type { BillingStatus, ParticipationCredential } from '../domain/participation'
 
 export async function getParticipantDashboardState(
@@ -12,10 +12,11 @@ export async function getParticipantDashboardState(
 ) {
   const database = getDatabase()
   const run = await getLatestSuccessfulMembershipRun()
-  const [snapshots, confirmedPayments] = await Promise.all([
+  const [snapshots, activeWallets, confirmedPayments] = await Promise.all([
     run
       ? database
-          .select()
+          .select({ eligible: daoMembershipSnapshots.eligible, balance: daoMembershipSnapshots.shareBalanceRaw, walletId: daoMembershipSnapshots.walletLinkId,
+            walletAddress: daoMembershipSnapshots.walletAddress })
           .from(daoMembershipSnapshots)
           .where(
             and(
@@ -24,6 +25,9 @@ export async function getParticipantDashboardState(
             ),
           )
       : Promise.resolve([]),
+    database.select({ id: walletLinks.id, address: walletLinks.address, updatedAt: walletLinks.updatedAt })
+      .from(walletLinks).where(and(eq(walletLinks.userId, userId), eq(walletLinks.chainId, GNOSIS_CHAIN_ID),
+        isNotNull(walletLinks.verifiedAt), isNull(walletLinks.revokedAt))),
     database
       .select({ amountMinorUnits: payments.amountMinorUnits, planKey: payments.planKey })
       .from(payments)
@@ -35,7 +39,14 @@ export async function getParticipantDashboardState(
         ),
       ),
   ])
-  const canonicalMember = snapshots.some((snapshot) => snapshot.eligible)
+  const currentSnapshots = snapshots.filter((snapshot) => activeWallets.some((wallet) =>
+    wallet.id === snapshot.walletId && wallet.address.toLowerCase() === snapshot.walletAddress.toLowerCase() &&
+    Boolean(run && walletSnapshotIsCurrent(wallet.updatedAt, run.createdAt))))
+  const canonicalMember = Boolean(run && currentSnapshots.some((snapshot) =>
+    snapshot.eligible && isCanonicalMember(BigInt(snapshot.balance), BigInt(run.thresholdRaw))))
+  const membershipPending = activeWallets.length > 0 &&
+    activeWallets.some((wallet) => !run || !walletSnapshotIsCurrent(wallet.updatedAt, run.createdAt) ||
+      !snapshots.some((snapshot) => snapshot.walletId === wallet.id))
   const credentials: ParticipationCredential[] = portalCredentials.filter(
     (credential) => credential !== 'raidguild_member',
   )
@@ -51,6 +62,7 @@ export async function getParticipantDashboardState(
     billingStatus,
     canonicalMember,
     credentials,
-    hasMembershipSnapshot: Boolean(run && snapshots.length),
+    hasMembershipSnapshot: currentSnapshots.length > 0,
+    membershipPending,
   }
 }

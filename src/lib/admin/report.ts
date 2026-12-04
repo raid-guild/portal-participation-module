@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { formatUnits } from 'viem'
 
-import { getLatestSuccessfulMembershipRun } from '../dao/membership'
+import { getLatestSuccessfulMembershipRun, walletSnapshotIsCurrent } from '../dao/membership'
 import { getDatabase } from '../db/client'
 import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments, users, walletLinks } from '../db/schema'
 import { projectMonthlyShareCredit, type ClearedSource } from '../payments/monthly-share-credit'
@@ -69,7 +69,9 @@ export async function getAdminParticipationReport(now = new Date()) {
 
   const rows = allUsers.map((user) => {
     const userWallets = activeWallets.filter((wallet) => wallet.userId === user.id)
-    const userSnapshots = snapshots.filter((snapshot) => snapshot.userId === user.id && userWallets.some((wallet) => wallet.id === snapshot.walletLinkId && wallet.address.toLowerCase() === snapshot.walletAddress.toLowerCase()))
+    const userSnapshots = run ? snapshots.filter((snapshot) => snapshot.userId === user.id && userWallets.some((wallet) =>
+      wallet.id === snapshot.walletLinkId && wallet.address.toLowerCase() === snapshot.walletAddress.toLowerCase() &&
+      walletSnapshotIsCurrent(wallet.updatedAt, run.createdAt))) : []
     const credit = projectMonthlyShareCredit(periodKey, clearedByUser.get(user.id) ?? [], [])
     const amountMinorUnits = credit.clearedMinor
     const actualPaidMinorUnits = credit.sources.reduce((sum, source) => sum + (source.paidMinor ?? source.amountMinor), 0)

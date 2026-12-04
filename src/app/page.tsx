@@ -35,6 +35,7 @@ export default async function HomePage() {
           displayName: session.displayName ?? session.email ?? 'Raider',
           handle: session.portalUserId,
           hasMembershipSnapshot: dashboard.hasMembershipSnapshot,
+          membershipPending: dashboard.membershipPending,
         } : undefined}
         showPrototypeControls={isPrototype}
         periodKey={periodKey}
@@ -44,6 +45,7 @@ export default async function HomePage() {
         paymentHistory={session ? <PaymentHistory items={paymentHistory} /> : null}
         approvedMetrics={session ? <ApprovedParticipationMetrics metrics={approvedMetrics} /> : null}
         wxDaiDiscountEnabled={process.env.WXDAI_MEMBER_DISCOUNT_ENABLED === 'true'}
+        automaticMembershipRefresh={process.env.MEMBERSHIP_AUTO_REFRESH_ENABLED === 'true'}
       />
     </AppShell>
   )

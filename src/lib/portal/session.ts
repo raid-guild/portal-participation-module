@@ -15,6 +15,7 @@ import type { ParticipationCredential } from '@/lib/domain/participation'
 
 import { credentialsFromLaunch, type PortalLaunchClaims } from './launch-token'
 import { createSessionToken, hashSessionToken, SESSION_COOKIE_NAME } from './session-token'
+import { portalWalletNeedsUpdate } from './wallet-claim'
 
 export type AuthenticatedUser = {
   credentials: ParticipationCredential[]
@@ -151,7 +152,7 @@ async function syncPortalWallets(
       throw new Error('Verified wallet is already linked to another participation user.')
     }
 
-    if (existing) {
+    if (existing && portalWalletNeedsUpdate(existing, new Date(wallet.verifiedAt))) {
       await transaction
         .update(walletLinks)
         .set({
@@ -161,7 +162,7 @@ async function syncPortalWallets(
           verifiedAt: new Date(wallet.verifiedAt),
         })
         .where(eq(walletLinks.id, existing.id))
-    } else {
+    } else if (!existing) {
       await transaction.insert(walletLinks).values({
         address: wallet.address,
         chainId: wallet.chainId,

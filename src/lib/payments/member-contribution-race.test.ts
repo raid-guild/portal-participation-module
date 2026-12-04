@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ database: null as unknown }))
 vi.mock('../db/client', () => ({ getDatabase: () => mocks.database }))
 vi.mock('../dao/membership', () => ({
   GNOSIS_CHAIN_ID: 100,
+  MIN_MEMBERSHIP_BALANCE_RAW: 100n * 10n ** 18n,
   getLatestSuccessfulMembershipRun: async () => ({ id: 'run-1', thresholdRaw: '100000000000000000000' }),
 }))
 

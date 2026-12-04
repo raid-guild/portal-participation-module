@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { currentPeriodKey } from '../admin/report'
-import { getLatestSuccessfulMembershipRun, GNOSIS_CHAIN_ID } from '../dao/membership'
+import { getLatestSuccessfulMembershipRun, GNOSIS_CHAIN_ID, MIN_MEMBERSHIP_BALANCE_RAW } from '../dao/membership'
 import { getDatabase } from '../db/client'
 import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionEvents, users, walletLinks } from '../db/schema'
 import { canonicalSha256 } from '../immutable/canonical'
@@ -62,7 +62,10 @@ export async function requireCanonicalContributionMember(userId: string) {
     .where(and(eq(daoMembershipSnapshots.runId, run.id), eq(daoMembershipSnapshots.userId, userId),
       eq(daoMembershipSnapshots.eligible, true), eq(walletLinks.userId, userId),
       eq(walletLinks.chainId, GNOSIS_CHAIN_ID), isNull(walletLinks.revokedAt),
+      ...(process.env.MEMBERSHIP_AUTO_REFRESH_ENABLED === 'true' ? [lte(walletLinks.updatedAt, run.createdAt)] : []),
       sql`${walletLinks.verifiedAt} IS NOT NULL`,
+      sql`lower(${daoMembershipSnapshots.walletAddress}) = lower(${walletLinks.address})`,
+      sql`${daoMembershipSnapshots.shareBalanceRaw} >= ${MIN_MEMBERSHIP_BALANCE_RAW.toString()}`,
       sql`${daoMembershipSnapshots.shareBalanceRaw} >= ${run.thresholdRaw}`))
     .limit(1)
   if (!member) throw new MemberContributionError('A currently verified wallet with at least 100 RG is required.', 403)

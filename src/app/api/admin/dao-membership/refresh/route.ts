@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 
-import { refreshDaoMembership } from '@/lib/dao/membership'
+import { coordinatedMembershipRefresh } from '@/lib/dao/automatic-membership'
+import { MembershipRefreshError, publicMembershipRefreshError } from '@/lib/dao/membership-errors'
 import { appURL } from '@/lib/http/app-url'
 import { getCurrentSession } from '@/lib/portal/session'
 
@@ -15,7 +16,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await refreshDaoMembership(`portal:${session.portalUserId}`)
+    const result = await coordinatedMembershipRefresh(`portal:${session.portalUserId}`)
+    if (!result) throw new MembershipRefreshError('A DAO membership refresh is already running.')
     if (request.headers.get('accept')?.includes('text/html')) {
       return NextResponse.redirect(appURL('/admin?refresh=succeeded', new URL(request.url)), 303)
     }
@@ -24,7 +26,6 @@ export async function POST(request: Request) {
       blockNumber: result.blockNumber.toString(),
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Membership refresh failed.'
-    return NextResponse.json({ error: message }, { status: 502 })
+    return NextResponse.json({ error: publicMembershipRefreshError(error) }, { status: 502 })
   }
 }

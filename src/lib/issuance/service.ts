@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { getAddress } from 'viem'
 
 import { PARTICIPATION_APP_ADMIN_ROLE } from '../admin/role'
-import { getMembershipConfig } from '../dao/membership'
+import { getMembershipConfig, walletSnapshotIsCurrent } from '../dao/membership'
 import { getDatabase } from '../db/client'
 import {
   appRoleAssignments, auditEvents, daoMembershipRuns, daoMembershipSnapshots,
@@ -113,7 +113,7 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
       walletAddress: snapshot.walletAddress, shareBalanceRaw: snapshot.shareBalanceRaw,
       eligible: snapshot.eligible,
     })),
-    wallets: wallets.map((wallet) => ({
+    wallets: wallets.filter((wallet) => walletSnapshotIsCurrent(wallet.updatedAt, run.createdAt)).map((wallet) => ({
       id: wallet.id, userId: wallet.userId, address: wallet.address, chainId: wallet.chainId,
       verifiedAt: wallet.verifiedAt?.toISOString() ?? null,
       revokedAt: wallet.revokedAt?.toISOString() ?? null,

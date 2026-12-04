@@ -6,7 +6,8 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useRouter } from 'next/navigation'
 
 import {
   participationClassLabel,
@@ -38,6 +39,7 @@ type ParticipationDashboardProps = {
     displayName: string
     handle: string
     hasMembershipSnapshot: boolean
+    membershipPending?: boolean
   }
   showPrototypeControls?: boolean
   periodKey: string
@@ -47,9 +49,20 @@ type ParticipationDashboardProps = {
   paymentHistory?: ReactNode
   approvedMetrics?: ReactNode
   wxDaiDiscountEnabled?: boolean
+  automaticMembershipRefresh?: boolean
 }
 
-export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics, wxDaiDiscountEnabled = false }: ParticipationDashboardProps) {
+export function ParticipationDashboard({ initial, showPrototypeControls = false, periodKey, confirmedWxdaiAmount, cardContributions, monthlyCredit, paymentHistory, approvedMetrics, wxDaiDiscountEnabled = false, automaticMembershipRefresh = false }: ParticipationDashboardProps) {
+  const router = useRouter()
+  useEffect(() => {
+    if (!automaticMembershipRefresh || !initial?.membershipPending) return
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      router.refresh()
+      if (++attempts >= 10) window.clearInterval(timer)
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [automaticMembershipRefresh, initial?.membershipPending, router])
   const [personaKey, setPersonaKey] = useState<MockPersonaKey>('member')
   const [billingStatus, setBillingStatus] = useState<BillingStatus>(initial?.billingStatus ?? 'active')
   // The selector prepares a new contribution; prior amounts paid may be
@@ -122,6 +135,15 @@ export function ParticipationDashboard({ initial, showPrototypeControls = false,
           <ShieldCheck aria-label="Verified through Portal" size={21} />
         </div>
       </section>
+
+      {initial?.membershipPending ? <p role="status" className="portal-notice">
+        {automaticMembershipRefresh
+          ? 'Checking DAO shares for your verified Gnosis wallet. This can take a few minutes after opening Participation from Portal.'
+          : 'Your wallet is verified, but the latest membership snapshot has not checked it yet. Ask a Participation admin to refresh chain data.'}
+      </p> : null}
+      {initial && !initial.membershipPending && !initial.hasMembershipSnapshot ? <p className="portal-notice">
+        To check DAO membership, verify your Gnosis wallet in Portal and launch Participation again.
+      </p> : null}
 
       <section className="summary-grid">
         <article className="summary-card summary-card--dark">
