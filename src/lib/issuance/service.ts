@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { getAddress } from 'viem'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '../admin/role'
 import { getMembershipConfig } from '../dao/membership'
 import { getDatabase } from '../db/client'
 import {
@@ -31,7 +32,7 @@ type DbTransaction = Parameters<Parameters<ReturnType<typeof getDatabase>['trans
 
 async function requireCurrentAdmin(transaction: DbTransaction, userId: string) {
   const [role] = await transaction.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-    eq(appRoleAssignments.userId, userId), eq(appRoleAssignments.role, 'app_admin'),
+    eq(appRoleAssignments.userId, userId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
   )).limit(1)
   if (!role) throw new IssuanceReviewError('Current app-admin role required.', 403)
 }

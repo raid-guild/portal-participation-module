@@ -50,9 +50,14 @@ successful report source.
 
 The monthly admin CSV joins that snapshot to confirmed payment records. It is a
 review artifact only and has no contract key or mint permission. For an initial
-or emergency server-side refresh, run `pnpm dao:refresh -- ops:<operator>`.
-App-admin bootstrap is explicit: after the operator has launched the module once,
-run `pnpm admin:grant -- <portal-user-id> <assigned-by>`.
+or emergency server-side refresh, run `pnpm dao:refresh ops:<operator>`.
+Participation admins are assigned explicitly. After the intended account has
+launched the module once, an authorized operator can run
+`pnpm admin:grant <portal-user-id> <assigned-by>` from a checkout that has
+secure access to the intended Participation database. The grant is audited
+and uses the `participation_app_admin` role; Portal and DAO roles do not
+grant Participation admin access. Independent issuance and proposal reviews
+still require a second assigned admin.
 
 ## Integration direction
 

@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '../src/lib/admin/role'
 import { closeDatabase, getDatabase } from '../src/lib/db/client'
 import { appRoleAssignments, auditEvents, users } from '../src/lib/db/schema'
 
@@ -21,18 +22,18 @@ async function main() {
   await database.transaction(async (transaction) => {
     await transaction
       .insert(appRoleAssignments)
-      .values({ assignedBy, role: 'participation_app_admin', userId: user.id })
+      .values({ assignedBy, role: PARTICIPATION_APP_ADMIN_ROLE, userId: user.id })
       .onConflictDoNothing()
     await transaction.insert(auditEvents).values({
       action: 'app_role.granted',
       actorId: assignedBy,
       actorType: 'operator',
-      details: { role: 'participation_app_admin' },
+      details: { role: PARTICIPATION_APP_ADMIN_ROLE },
       entityId: user.id,
       entityType: 'user',
     })
   })
-  console.log(`Granted participation_app_admin to Portal user ${portalUserId}.`)
+  console.log(`Granted ${PARTICIPATION_APP_ADMIN_ROLE} to Portal user ${portalUserId}.`)
 }
 
 void main()

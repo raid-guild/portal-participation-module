@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '../admin/role'
 import { getDatabase } from '../db/client'
 import { appRoleAssignments, auditEvents, memberContributionCheckouts, memberContributionEvents, memberContributionSettlements } from '../db/schema'
 import type { MemberContributionEvent } from './member-contribution-contract'
@@ -22,7 +23,7 @@ export async function attestMemberCardSettlement(checkoutId: string, actorUserId
   }
   return getDatabase().transaction(async (tx) => {
     const [role] = await tx.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-      eq(appRoleAssignments.userId, actorUserId), eq(appRoleAssignments.role, 'app_admin'),
+      eq(appRoleAssignments.userId, actorUserId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
     )).limit(1)
     if (!role) throw new SettlementError('Current app-admin role required.', 403)
     // Commerce capture/refund reconciliation takes this same authorization lock.

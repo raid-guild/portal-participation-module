@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '../admin/role'
 import { getDatabase } from '../db/client'
 import {
   appRoleAssignments, auditEvents, participationMetricApprovals,
@@ -15,7 +16,7 @@ export async function approveParticipationMetricImport(importId: string, reviewe
   const database = getDatabase()
   return database.transaction(async (transaction) => {
     const [role] = await transaction.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-      eq(appRoleAssignments.userId, reviewerUserId), eq(appRoleAssignments.role, 'app_admin'),
+      eq(appRoleAssignments.userId, reviewerUserId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
     )).limit(1)
     if (!role) throw new MetricApprovalError('Current app-admin role required.', 403)
     const [metricImport] = await transaction.select().from(participationMetricImports).where(eq(participationMetricImports.id, importId)).limit(1)

@@ -1,6 +1,7 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { getAddress, type Address } from 'viem'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '../admin/role'
 import { getDatabase } from '../db/client'
 import {
   appRoleAssignments, auditEvents, issuanceProposalArtifacts, issuanceProposalDecisions, issuanceReviewSnapshots,
@@ -53,7 +54,7 @@ function verifyStoredArtifact(record: ProposalRecord, review: IssuanceReviewStat
 async function requireCurrentAdmin(userId: string) {
   const database = getDatabase()
   const [role] = await database.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-    eq(appRoleAssignments.userId, userId), eq(appRoleAssignments.role, 'app_admin'),
+    eq(appRoleAssignments.userId, userId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
   )).limit(1)
   if (!role) throw new GovernancePreparationError('Current app-admin role required.', 403)
 }
@@ -90,7 +91,7 @@ export async function buildProposalArtifact(snapshotId: string, builderUserId: s
   return database.transaction(async (transaction) => {
     await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${snapshotId}), 91845)`)
     const [role] = await transaction.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-      eq(appRoleAssignments.userId, builderUserId), eq(appRoleAssignments.role, 'app_admin'),
+      eq(appRoleAssignments.userId, builderUserId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
     )).limit(1)
     if (!role) throw new GovernancePreparationError('Current app-admin role required.', 403)
     const [existing] = await transaction.select().from(issuanceProposalArtifacts).where(eq(issuanceProposalArtifacts.artifactSha256, artifactSha256)).limit(1)
@@ -157,7 +158,7 @@ export async function decideProposalArtifact(artifactId: string, reviewerUserId:
     const [existing] = await transaction.select().from(issuanceProposalDecisions).where(eq(issuanceProposalDecisions.artifactId, artifactId)).limit(1)
     if (existing) throw new GovernancePreparationError('This proposal artifact already has a decision.')
     const [role] = await transaction.select({ id: appRoleAssignments.id }).from(appRoleAssignments).where(and(
-      eq(appRoleAssignments.userId, reviewerUserId), eq(appRoleAssignments.role, 'app_admin'),
+      eq(appRoleAssignments.userId, reviewerUserId), eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
     )).limit(1)
     if (!role) throw new GovernancePreparationError('Current app-admin role required.', 403)
     const [record] = await transaction.insert(issuanceProposalDecisions).values({

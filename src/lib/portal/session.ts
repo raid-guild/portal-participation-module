@@ -1,6 +1,7 @@
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { cookies } from 'next/headers'
 
+import { PARTICIPATION_APP_ADMIN_ROLE } from '@/lib/admin/role'
 import { getDatabase } from '@/lib/db/client'
 import {
   appRoleAssignments,
@@ -207,7 +208,7 @@ export async function getCurrentSession(): Promise<AuthenticatedUser | null> {
     .where(
       and(
         eq(appRoleAssignments.userId, record.id),
-        eq(appRoleAssignments.role, 'participation_app_admin'),
+        eq(appRoleAssignments.role, PARTICIPATION_APP_ADMIN_ROLE),
       ),
     )
     .limit(1)
