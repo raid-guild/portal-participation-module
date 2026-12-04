@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   try {
     const result = await refreshDaoMembership(`portal:${session.portalUserId}`)
     if (request.headers.get('accept')?.includes('text/html')) {
-      return NextResponse.redirect(new URL('/admin?refresh=succeeded', request.url), 303)
+      return NextResponse.redirect(appURL('/admin?refresh=succeeded', new URL(request.url)), 303)
     }
     return NextResponse.json({
       ...result,
