@@ -8,10 +8,12 @@ import {
   appRoleAssignments, auditEvents, daoMembershipRuns, daoMembershipSnapshots,
   issuanceReviewDecisions, issuanceReviewSnapshots, issuanceReviewSources,
   memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments, walletLinks,
+  memberPilotCredits,
 } from '../db/schema'
 import { canonicalSha256 } from '../immutable/canonical'
 import { buildIssuancePayloadV2, getIssuancePolicy, issuancePayloadHash, issuanceSourceManifest, periodCutoff, type IssuanceInput, type IssuancePayload, type IssuanceCreditSource } from './build'
 import { verifiedMemberWxdaiQuote } from '../payments/member-contribution-pricing'
+import { validPilotCredit } from '../payments/pilot-credit'
 
 export class IssuanceReviewError extends Error {
   constructor(message: string, readonly status = 409) { super(message) }
@@ -48,12 +50,14 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
   if (run.chainId !== 100 || getAddress(run.daoAddress) !== chainConfig.daoAddress || getAddress(run.sharesTokenAddress) !== chainConfig.sharesTokenAddress) {
     throw new IssuanceReviewError('Membership run does not match the configured RaidGuild DAO and shares token.')
   }
-  const [allPayments, settlements, checkouts, snapshots, wallets] = await Promise.all([
+  const [allPayments, settlements, checkouts, snapshots, wallets, pilotRows, allObservations] = await Promise.all([
     transaction.select().from(payments),
     transaction.select().from(memberContributionSettlements),
     transaction.select().from(memberContributionCheckouts).where(eq(memberContributionCheckouts.environment, 'shopify_live')),
     transaction.select().from(daoMembershipSnapshots).where(eq(daoMembershipSnapshots.runId, run.id)),
     transaction.select().from(walletLinks),
+    transaction.select().from(memberPilotCredits).where(eq(memberPilotCredits.accountingPeriodKey, periodKey)),
+    transaction.select({ chainId: paymentObservations.chainId, transactionHash: paymentObservations.transactionHash }).from(paymentObservations),
   ])
   const intentIds = allPayments.map((payment) => payment.intentId).filter((id): id is string => Boolean(id))
   const [observations, intents] = intentIds.length ? await Promise.all([
@@ -97,6 +101,20 @@ async function currentPayload(transaction: DbTransaction, periodKey: string, cut
       evidenceHash: canonicalSha256({ settlementId: settlement.id, checkoutId: checkout.id, checkoutStatus: checkout.status,
         refundedMinor: checkout.cumulativeRefundedSubtotalMinor, orderId: checkout.orderId,
         captureEventSha256: settlement.captureEventSha256, treasuryReference: settlement.treasuryReference }),
+    })
+  }
+  for (const pilot of pilotRows) {
+    const valid = validPilotCredit(pilot) && wallets.some((wallet) => wallet.id === pilot.walletLinkId &&
+      wallet.userId === pilot.userId && wallet.chainId === 100 && Boolean(wallet.verifiedAt) && !wallet.revokedAt &&
+      wallet.address.toLowerCase() === pilot.senderAddress.toLowerCase()) &&
+      !allPayments.some((payment) => payment.chainId === pilot.chainId && payment.transactionHash?.toLowerCase() === pilot.transactionHash) &&
+      !allObservations.some((observation) => observation.chainId === pilot.chainId && observation.transactionHash.toLowerCase() === pilot.transactionHash)
+    sources.push({ id: pilot.id, rail: 'wxdai', userId: pilot.userId, periodKey: pilot.accountingPeriodKey,
+      planKey: 'member_share_20', status: valid ? 'confirmed' : 'contested', amountMinorUnits: pilot.amountMinor,
+      currency: 'USD', clearedAt: pilot.minedAt.toISOString(), evidence: valid ? pilot.transactionHash : null,
+      evidenceHash: canonicalSha256({ pilotId: pilot.id, evidenceSha256: pilot.evidenceSha256,
+        walletLinkId: pilot.walletLinkId, blockHash: pilot.blockHash, authorizedByUserId: pilot.authorizedByUserId }),
+      accountingPeriodKey: pilot.accountingPeriodKey, pilotCreditId: pilot.id, pilotTransactionHash: pilot.transactionHash,
     })
   }
   const input: IssuanceInput = {

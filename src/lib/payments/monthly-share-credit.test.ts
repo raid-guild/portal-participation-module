@@ -3,6 +3,16 @@ import { describe, expect, it } from 'vitest'
 import { projectMonthlyShareCredit } from './monthly-share-credit'
 
 describe('monthly member share credit', () => {
+  it('attributes an earlier pilot receipt to December only and consumes the normal cap', () => {
+    const pilot = { id: 'pilot-id', rail: 'wxdai' as const, amountMinor: 2000, clearedAt: '2026-11-18T02:27:10.000Z',
+      accountingPeriodKey: '2026-12', evidence: '0x' + 'a'.repeat(64), pilotCreditId: 'pilot-id' }
+    const card = { id: 'card', rail: 'shopify' as const, amountMinor: 19000, clearedAt: '2026-12-09T12:00:00.000Z', evidence: 'card' }
+    expect(projectMonthlyShareCredit('2026-11', [pilot], [])).toMatchObject({ eligibleMinor: 0 })
+    expect(projectMonthlyShareCredit('2027-01', [pilot], [])).toMatchObject({ eligibleMinor: 0 })
+    const december = projectMonthlyShareCredit('2026-12', [pilot, card], [])
+    expect(december).toMatchObject({ clearedMinor: 21000, eligibleMinor: 20000, excessMinor: 1000, proposedShares: 80 })
+    expect(december.sources.find((source) => source.pilotCreditId)).toMatchObject({ amountMinor: 2000, eligibleMinor: 2000, clearedAt: pilot.clearedAt })
+  })
   it('counts repeated cleared payments, but allocates no more than $200 for shares', () => {
     const value = projectMonthlyShareCredit('2026-12', [
       { id: 'b', rail: 'shopify', amountMinor: 10000, clearedAt: '2026-12-10T00:00:00.000Z', evidence: 'capture-hash' },

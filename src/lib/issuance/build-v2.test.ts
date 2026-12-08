@@ -25,6 +25,23 @@ const sources: IssuanceCreditSource[] = [
 ]
 
 describe('frozen capped mixed-rail review', () => {
+  it('pins a prior-month pilot receipt as December credit without a fake payment ID', () => {
+    const receiptHash = `0x${'a'.repeat(64)}`
+    const pilot: IssuanceCreditSource = { id: 'pilot-credit-id', pilotCreditId: 'pilot-credit-id',
+      rail: 'wxdai', userId: 'member', periodKey: '2026-12', accountingPeriodKey: '2026-12',
+      planKey: 'member_share_20', status: 'confirmed', amountMinorUnits: 2000, currency: 'USD',
+      clearedAt: '2026-11-12T12:00:00.000Z', evidence: receiptHash,
+      pilotTransactionHash: receiptHash, evidenceHash: 'synthetic-proof' }
+    const review = buildIssuancePayloadV2({ ...input, sources: [pilot] })
+    expect(buildIssuancePayloadV2({ ...input, periodKey: '2026-11',
+      cutoffAt: '2026-12-01T00:00:00.000Z', sources: [pilot] }).creditSources).toEqual([])
+    expect(review.included[0]).toMatchObject({ amountMinorUnits: 2000, paymentIds: [] })
+    expect(review.creditSources[0]).toMatchObject({ clearedAt: pilot.clearedAt, accountingPeriodKey: '2026-12' })
+    expect(review.blockers).toEqual([])
+    expect(issuanceSourceManifest(review)).toEqual([])
+    expect(issuancePayloadHash(review)).not.toBe(issuancePayloadHash(buildIssuancePayloadV2({ ...input,
+      sources: [{ ...pilot, evidenceHash: 'changed-proof' }] })))
+  })
   it('preserves the pre-discount frozen payload hash for legacy sources', () => {
     expect(issuancePayloadHash(buildIssuancePayloadV2({ ...input, sources })))
       .toBe('9b21dd38be94cb1d5a86f75adbe84a1c6ebc93a4ee2908324fc953a6277f87a7')

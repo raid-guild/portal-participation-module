@@ -14,7 +14,7 @@ export async function GET() {
 
   const report = await getAdminParticipationReport()
   const rows = [
-    ['portal_user_id', 'participant', 'wallets', 'rg_balance', 'cleared_usd', 'share_eligible_usd', 'above_cap_usd', 'discounted_shares', 'status', 'share_credit_usd'],
+    ['portal_user_id', 'participant', 'wallets', 'rg_balance', 'cleared_usd', 'share_eligible_usd', 'above_cap_usd', 'discounted_shares', 'status', 'share_credit_usd', 'pilot_credit_usd', 'pilot_receipt_mined_at', 'pilot_receipt_transaction'],
     ...report.rows.map((row) => [
       row.portalUserId,
       row.displayName,
@@ -26,6 +26,9 @@ export async function GET() {
       row.shares,
       row.status,
       (row.amountMinorUnits / 100).toFixed(2),
+      (row.pilotCreditMinorUnits / 100).toFixed(2),
+      row.pilotReceipts.map((receipt) => receipt.minedAt).join(' '),
+      row.pilotReceipts.map((receipt) => receipt.transactionHash).join(' '),
     ]),
   ]
   const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n')

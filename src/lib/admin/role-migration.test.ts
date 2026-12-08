@@ -35,15 +35,15 @@ describe('canonical Participation admin guard migration', () => {
   })
 
   it('registers one forward migration after 0018', () => {
-    expect(journal.entries.at(-1)).toEqual({
+    expect(journal.entries.find((entry) => entry.tag === '0019_canonical_participation_admin')).toEqual({
       idx: 19,
       version: '7',
       when: 1796400000000,
       tag: '0019_canonical_participation_admin',
       breakpoints: true,
     })
-    expect(journal.entries.at(-2)?.idx).toBe(18)
-    expect(journal.entries.at(-1)!.when).toBeGreaterThan(journal.entries.at(-2)!.when)
+    expect(journal.entries.find((entry) => entry.idx === 18)?.tag).toBe('0018_daily_the_leader')
+    expect(journal.entries.find((entry) => entry.idx === 19)!.when).toBeGreaterThan(journal.entries.find((entry) => entry.idx === 18)!.when)
     expect(journal.entries.filter((entry) => entry.tag === '0019_canonical_participation_admin')).toHaveLength(1)
   })
 })

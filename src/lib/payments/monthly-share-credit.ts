@@ -15,13 +15,15 @@ export type ClearedSource = {
   paidMinor?: number
   clearedAt: string
   evidence: string
+  accountingPeriodKey?: string
+  pilotCreditId?: string
 }
 
 export type PendingSource = { id: string; rail: 'wxdai' | 'shopify'; amountMinor: number; paidMinor?: number; status: string }
 
 export function projectMonthlyShareCredit(periodKey: string, cleared: ClearedSource[], pending: PendingSource[]) {
   const allocation = cleared.filter((source) => Number.isSafeInteger(source.amountMinor) && source.amountMinor > 0 &&
-    source.clearedAt.slice(0, 7) === periodKey && source.evidence)
+    (source.accountingPeriodKey ?? source.clearedAt.slice(0, 7)) === periodKey && source.evidence)
     .sort((a, b) => a.clearedAt.localeCompare(b.clearedAt) || a.rail.localeCompare(b.rail) || a.id.localeCompare(b.id))
   let remaining = MONTHLY_SHARE_CREDIT_CAP_MINOR
   const sources = allocation.map((source) => {

@@ -44,6 +44,7 @@ export type IssuanceCreditSource = {
   status: string; amountMinorUnits: number; currency: string; clearedAt: string | null;
   evidence: string | null; evidenceHash: string
   paidMinorUnits?: number; pricingPolicyVersion?: string
+  accountingPeriodKey?: string; pilotCreditId?: string; pilotTransactionHash?: string
 }
 
 export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & { sources: IssuanceCreditSource[] }) {
@@ -61,7 +62,8 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
   }
   const cutoffMs = Date.parse(input.cutoffAt)
   const sourceRows = input.sources.filter((source) => source.planKey.startsWith('member_share_') &&
-    (source.periodKey === input.periodKey || source.clearedAt?.slice(0, 7) === input.periodKey))
+    (source.pilotCreditId !== undefined ? source.periodKey === input.periodKey
+      : source.periodKey === input.periodKey || source.clearedAt?.slice(0, 7) === input.periodKey))
     .sort((a, b) => (a.clearedAt ?? '').localeCompare(b.clearedAt ?? '') || a.rail.localeCompare(b.rail) || a.id.localeCompare(b.id))
   if (sourceRows.some((source) => source.pricingPolicyVersion === WXDAI_DISCOUNT_POLICY) &&
     !input.policy.version.endsWith('+wxdai-discount-v1')) blockers.push('DAO-approved wxDAI discount issuance policy is not configured.')
@@ -73,16 +75,23 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
     const key = `${source.rail}:${source.id}`
     const planAmount = /^member_share_(20|40|60|80|100|120|140|160|180|200)$/.test(source.planKey)
       ? Number(source.planKey.slice('member_share_'.length)) * 100 : -1
+    const pilot = source.pilotCreditId !== undefined
+    const pilotValid = pilot && source.pilotCreditId === source.id && source.accountingPeriodKey === input.periodKey &&
+      source.accountingPeriodKey === '2026-12' &&
+      source.periodKey === '2026-12' && source.clearedAt?.slice(0, 7) === '2026-11' &&
+      /^0x[0-9a-f]{64}$/.test(source.pilotTransactionHash ?? '') &&
+      source.evidence?.toLowerCase() === source.pilotTransactionHash && source.rail === 'wxdai' &&
+      source.amountMinorUnits === 2000 && source.paidMinorUnits === undefined && source.pricingPolicyVersion === undefined
     const valid = !seen.has(key) && source.status === 'confirmed' && source.currency === 'USD' &&
-      planAmount === source.amountMinorUnits && source.clearedAt?.slice(0, 7) === input.periodKey &&
-      Date.parse(source.clearedAt) < cutoffMs && Boolean(source.evidence) && Boolean(source.evidenceHash) &&
-      (source.pricingPolicyVersion === undefined ? source.paidMinorUnits === undefined :
+      planAmount === source.amountMinorUnits && (pilotValid || (!pilot && source.clearedAt?.slice(0, 7) === input.periodKey)) &&
+      Boolean(source.clearedAt) && Date.parse(source.clearedAt ?? '') < cutoffMs && Boolean(source.evidence) && Boolean(source.evidenceHash) &&
+      (pilotValid || (source.pricingPolicyVersion === undefined ? source.paidMinorUnits === undefined :
         (source.pricingPolicyVersion === WXDAI_DISCOUNT_POLICY && source.rail === 'wxdai' &&
-          source.paidMinorUnits === source.amountMinorUnits * 97 / 100))
+          source.paidMinorUnits === source.amountMinorUnits * 97 / 100)))
     seen.add(key)
     if (!valid) {
       creditSources.push({ ...source, eligibleMinorUnits: 0, excessMinorUnits: 0, reason: 'unsupported_or_contested_evidence' })
-      if (source.rail === 'wxdai') excluded.push({ paymentId: source.id, userId: source.userId, reason: 'unsupported_or_contested_evidence' })
+      if (source.rail === 'wxdai' && !pilot) excluded.push({ paymentId: source.id, userId: source.userId, reason: 'unsupported_or_contested_evidence' })
       continue
     }
     byUser.set(source.userId, [...(byUser.get(source.userId) ?? []), source])
@@ -96,7 +105,7 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
     if (reason) {
       for (const source of sources) {
         creditSources.push({ ...source, eligibleMinorUnits: 0, excessMinorUnits: 0, reason })
-        if (source.rail === 'wxdai') excluded.push({ paymentId: source.id, userId, reason })
+        if (source.rail === 'wxdai' && !source.pilotCreditId) excluded.push({ paymentId: source.id, userId, reason })
       }
       continue
     }
@@ -109,7 +118,7 @@ export function buildIssuancePayloadV2(input: Omit<IssuanceInput, 'payments'> & 
     }
     const amountMinorUnits = MAX_MONTHLY_MINOR_UNITS - remaining
     if (amountMinorUnits % SHARE_PRICE_MINOR_UNITS !== 0) blockers.push(`Allocated amount is not divisible by the share price for ${userId}.`)
-    included.push({ userId, recipientAddress: addresses[0], paymentIds: sources.filter((source) => source.rail === 'wxdai').map((source) => source.id).sort(),
+    included.push({ userId, recipientAddress: addresses[0], paymentIds: sources.filter((source) => source.rail === 'wxdai' && !source.pilotCreditId).map((source) => source.id).sort(),
       amountMinorUnits, shareAmountRaw: (BigInt(amountMinorUnits) * 10n ** 18n / BigInt(SHARE_PRICE_MINOR_UNITS)).toString() })
   }
   included.sort((a, b) => a.recipientAddress.toLowerCase().localeCompare(b.recipientAddress.toLowerCase()))

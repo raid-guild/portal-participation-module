@@ -573,6 +573,44 @@ export const paymentObservations = pgTable(
   ],
 )
 
+// A narrow, append-only accounting attribution for a verified pre-pilot receipt.
+// The actual on-chain date is never rewritten to make it look like a new payment.
+export const memberPilotCredits = pgTable('member_pilot_credits', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  authorizedByUserId: uuid('authorized_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  walletLinkId: uuid('wallet_link_id').notNull().references(() => walletLinks.id, { onDelete: 'restrict' }),
+  chainId: integer('chain_id').notNull(),
+  transactionHash: text('transaction_hash').notNull(),
+  senderAddress: text('sender_address').notNull(),
+  recipientAddress: text('recipient_address').notNull(),
+  tokenAddress: text('token_address').notNull(),
+  blockNumber: bigint('block_number', { mode: 'bigint' }).notNull(),
+  blockHash: text('block_hash').notNull(),
+  transferLogIndex: integer('transfer_log_index').notNull(),
+  minedAt: timestamp('mined_at', { withTimezone: true }).notNull(),
+  accountingPeriodKey: text('accounting_period_key').notNull(),
+  amountMinor: integer('amount_minor').notNull(),
+  reason: text('reason').notNull(),
+  evidenceSha256: text('evidence_sha256').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('member_pilot_credits_chain_hash_unique').on(table.chainId, table.transactionHash),
+  uniqueIndex('member_pilot_credits_single_period_unique').on(table.accountingPeriodKey),
+  check('member_pilot_credits_hash_lower_check', sql`${table.transactionHash} = lower(${table.transactionHash})`),
+  check('member_pilot_credits_period_check', sql`${table.accountingPeriodKey} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+  check('member_pilot_credits_amount_check', sql`${table.amountMinor} > 0 and ${table.amountMinor} <= 20000`),
+  check('member_pilot_credits_oneoff_check', sql`
+    ${table.chainId} = 100 AND ${table.accountingPeriodKey} = '2026-12' AND ${table.amountMinor} = 2000
+    AND encode(sha256(convert_to(${table.transactionHash} || ':' || lower(${table.senderAddress}), 'UTF8')), 'hex')
+      = 'b3ea83b919cf683bc32395f089204b71ee1e522e56008bf0744d1964df048de9'
+    AND ${table.minedAt} = timestamptz '2026-11-18 02:27:10+00'
+    AND ${table.blockNumber} = 49336068 AND ${table.transferLogIndex} = 41
+    AND lower(${table.blockHash}) = '0x0b6df42092416890f5301570895492fe5bfa1c848f24791924bcf59437bbeb95'
+    AND lower(${table.tokenAddress}) = '0xe91d153e0b41518a2ce8dd3d7944fa863463a97d'
+    AND lower(${table.recipientAddress}) = '0x181ebdb03cb4b54f4020622f1b0eacd67a8c63ac'`),
+])
+
 export const paymentEvents = pgTable(
   'payment_events',
   {

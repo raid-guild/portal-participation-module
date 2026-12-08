@@ -4,6 +4,7 @@ import { getDatabase } from '../db/client'
 import { memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments } from '../db/schema'
 import type { ClearedSource } from './monthly-share-credit'
 import { verifiedMemberWxdaiQuote } from './member-contribution-pricing'
+import { loadPilotCredits } from './pilot-credit'
 
 // Load once for a set of members; the same evidence gates feed the private
 // monthly credit and the opted-in leaderboard.
@@ -46,5 +47,7 @@ export async function loadClearedMemberSources(userIds: string[], periodKey: str
     add(settlement.userId, { id: settlement.id, rail: 'shopify', amountMinor: settlement.amountMinor,
       clearedAt: settlement.settledAt.toISOString(), evidence: settlement.captureEventSha256 })
   }
+  const pilot = await loadPilotCredits(userIds, periodKey)
+  for (const [userId, sources] of pilot) for (const source of sources) add(userId, source)
   return result
 }

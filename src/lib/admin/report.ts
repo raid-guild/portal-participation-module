@@ -6,6 +6,7 @@ import { getDatabase } from '../db/client'
 import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionSettlements, paymentIntents, paymentObservations, payments, users, walletLinks } from '../db/schema'
 import { projectMonthlyShareCredit, type ClearedSource } from '../payments/monthly-share-credit'
 import { verifiedMemberWxdaiQuote } from '../payments/member-contribution-pricing'
+import { loadPilotCredits } from '../payments/pilot-credit'
 
 export const DISCOUNTED_SHARE_PRICE_MINOR_UNITS = 250
 export const MAX_MEMBER_PAYMENT_MINOR_UNITS = 20_000
@@ -66,6 +67,8 @@ export async function getAdminParticipationReport(now = new Date()) {
     addSource(settlement.userId, { id: settlement.id, rail: 'shopify', amountMinor: settlement.amountMinor,
       clearedAt: settlement.settledAt.toISOString(), evidence: settlement.captureEventSha256 })
   }
+  const pilotByUser = await loadPilotCredits(allUsers.map((user) => user.id), periodKey)
+  for (const [userId, sources] of pilotByUser) for (const source of sources) addSource(userId, source)
 
   const rows = allUsers.map((user) => {
     const userWallets = activeWallets.filter((wallet) => wallet.userId === user.id)
@@ -74,7 +77,13 @@ export async function getAdminParticipationReport(now = new Date()) {
       walletSnapshotIsCurrent(wallet.updatedAt, run.createdAt))) : []
     const credit = projectMonthlyShareCredit(periodKey, clearedByUser.get(user.id) ?? [], [])
     const amountMinorUnits = credit.clearedMinor
-    const actualPaidMinorUnits = credit.sources.reduce((sum, source) => sum + (source.paidMinor ?? source.amountMinor), 0)
+    const actualPaidMinorUnits = credit.sources.filter((source) => !source.pilotCreditId)
+      .reduce((sum, source) => sum + (source.paidMinor ?? source.amountMinor), 0)
+    const pilotCreditMinorUnits = credit.sources.filter((source) => source.pilotCreditId)
+      .reduce((sum, source) => sum + source.amountMinor, 0)
+    const pilotReceipts = credit.sources.filter((source) => source.pilotCreditId).map((source) => ({
+      amountMinor: source.amountMinor, minedAt: source.clearedAt, transactionHash: source.evidence,
+    }))
     const eligibleSnapshot = userSnapshots.find((snapshot) => snapshot.eligible && BigInt(snapshot.shareBalanceRaw) >= 100n * 10n ** 18n)
     const largestBalance = userSnapshots.reduce(
       (largest, snapshot) => BigInt(snapshot.shareBalanceRaw) > largest ? BigInt(snapshot.shareBalanceRaw) : largest,
@@ -97,6 +106,8 @@ export async function getAdminParticipationReport(now = new Date()) {
     return {
       amountMinorUnits,
       actualPaidMinorUnits,
+      pilotCreditMinorUnits,
+      pilotReceipts,
       shareEligibleMinorUnits: credit.eligibleMinor,
       aboveCapMinorUnits: credit.excessMinor,
       balance: formatUnits(largestBalance, run?.tokenDecimals ?? 18),
@@ -110,7 +121,7 @@ export async function getAdminParticipationReport(now = new Date()) {
   })
 
   return {
-    activePayments: rows.filter((row) => row.amountMinorUnits > 0).length,
+    activePayments: rows.filter((row) => row.actualPaidMinorUnits > 0).length,
     exceptions: rows.filter((row) => row.status !== 'Ready for review').length,
     periodKey,
     rows,

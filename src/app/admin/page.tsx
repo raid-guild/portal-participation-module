@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { Activity, ArrowLeft, Download, FileCheck2, ShieldAlert, Users } from 'lucide-react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -133,12 +134,15 @@ export default async function AdminPage({
               <thead><tr><th>Participant</th><th>Verified wallet</th><th>RG balance</th><th>Actual paid</th><th>Share credit</th><th>Share eligible</th><th>Above cap</th><th>Shares</th><th>Status</th></tr></thead>
               <tbody>
                 {report.rows.map((row) => (
-                  <tr key={row.portalUserId}>
+                  <Fragment key={row.portalUserId}>
+                  <tr>
                     <td>{row.displayName}</td>
                     <td className="mono-cell">{row.wallets[0] ? `${row.wallets[0].slice(0, 8)}…${row.wallets[0].slice(-6)}` : '—'}</td>
                     <td>{row.balance} RG</td><td>{money(row.actualPaidMinorUnits)}</td><td>{money(row.amountMinorUnits)}</td><td>{money(row.shareEligibleMinorUnits)}</td><td>{money(row.aboveCapMinorUnits)}</td><td>{row.shares}</td>
                     <td><StatusPill tone={row.status === 'Ready for review' ? 'good' : 'warning'}>{row.status}</StatusPill></td>
                   </tr>
+                  {row.pilotReceipts.map((receipt) => <tr key={receipt.transactionHash}><td colSpan={9}>November pilot receipt · {money(receipt.amountMinor)} wxDAI credited to December’s $200 ceiling · received {new Date(receipt.minedAt).toLocaleString('en-US', { timeZone: 'UTC' })} UTC · <a href={`https://gnosisscan.io/tx/${receipt.transactionHash}`}>Gnosis receipt</a>. Not a second December payment; share issuance still requires the normal DAO review.</td></tr>)}
+                  </Fragment>
                 ))}
                 {!report.rows.length ? <tr><td colSpan={9}>No Portal-linked participants yet.</td></tr> : null}
               </tbody>

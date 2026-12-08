@@ -69,6 +69,7 @@ export function MemberContributionPilot({ initial, initialCredit, creationEnable
       <div className="monthly-credit" aria-live="polite">
         <h3>{usd(preview.remainingMinor)} {hasCapturedCard ? 'projected remaining' : 'remaining'} under the $200 share cap</h3>
         <p><strong>{usd(preview.confirmedMinor)} pre-discount credit cleared toward share review</strong>{hasCapturedCard ? <> · <strong>{usd(preview.awaitingSettlementMinor)} paid by card, awaiting settlement</strong></> : null}</p>
+        {monthlyCredit?.sources.some((source) => source.pilotCreditId) ? <p className="fine-print">Includes a prior-month pilot wxDAI receipt credited to this month’s $200 share cap. It is not a second payment this month.</p> : null}
         <progress max={preview.capMinor} value={preview.confirmedMinor} aria-label="Cleared contributions toward the monthly share cap" />
         {hasCapturedCard ? <p className="fine-print">Projected remaining assumes captured card payments settle this month. If settlement lands later, they count in that later month.</p> : null}
         {monthlyCredit?.excessMinor ? <p>{usd(monthlyCredit.excessMinor)} cleared above the share cap.</p> : null}

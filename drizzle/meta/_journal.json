@@ -141,6 +141,13 @@
       "when": 1796400000000,
       "tag": "0019_canonical_participation_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796750000000,
+      "tag": "0020_member_pilot_credit",
+      "breakpoints": true
     }
   ]
 }
