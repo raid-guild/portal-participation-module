@@ -25,11 +25,15 @@ export function pilotCreditSource(row: typeof memberPilotCredits.$inferSelect): 
     evidence: row.transactionHash, pilotCreditId: row.id }
 }
 
-export async function loadPilotCredits(userIds: string[], periodKey: string) {
+// Omit the user filter only for server-side, period-wide consolidation.
+export async function loadPilotCredits(userIds: string[] | undefined, periodKey: string) {
   const byUser = new Map<string, ClearedSource[]>()
-  if (!userIds.length || periodKey !== '2026-12') return byUser
+  if (userIds?.length === 0 || periodKey !== '2026-12') return byUser
   const db = getDatabase()
-  const records = await db.select().from(memberPilotCredits).where(and(inArray(memberPilotCredits.userId, userIds), eq(memberPilotCredits.accountingPeriodKey, periodKey)))
+  const records = await db.select().from(memberPilotCredits).where(and(
+    eq(memberPilotCredits.accountingPeriodKey, periodKey),
+    userIds ? inArray(memberPilotCredits.userId, userIds) : undefined,
+  ))
   if (!records.length) return byUser
   const [allPayments, allObservations, links] = await Promise.all([
     db.select({ chainId: payments.chainId, transactionHash: payments.transactionHash }).from(payments).where(eq(payments.chainId, 100)),

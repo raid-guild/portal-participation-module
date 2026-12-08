@@ -5,6 +5,7 @@ import { getLatestSuccessfulMembershipRun, getMembershipConfig, GNOSIS_CHAIN_ID,
 import { getDatabase } from '../db/client'
 import { daoMembershipSnapshots, memberContributionCheckouts, memberContributionEvents, paymentObservations, payments, users, walletLinks } from '../db/schema'
 import { parseMemberContributionEvent } from '../payments/member-contribution-contract'
+import { loadPilotCredits } from '../payments/pilot-credit'
 
 export type LeaderboardEntry = { rank: number; name: string; amountMinor: number }
 
@@ -97,12 +98,13 @@ export async function getMemberContributionLeaderboard(viewerId: string, now = n
   const database = getDatabase()
   const start = new Date(`${periodKey}-01T00:00:00.000Z`)
   const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1))
-  const [cardRows, wxdaiRows] = await Promise.all([
+  const [cardRows, wxdaiRows, pilotCredits] = await Promise.all([
     database.select().from(memberContributionCheckouts).where(and(eq(memberContributionCheckouts.environment, 'shopify_live'),
       inArray(memberContributionCheckouts.status, ['captured', 'refunded']))),
     database.select({ payment: payments, observation: paymentObservations }).from(payments).innerJoin(paymentObservations, eq(payments.intentId, paymentObservations.intentId))
       .where(and(eq(payments.status, 'confirmed'), eq(payments.rail, 'stablecoin_direct'),
         gte(paymentObservations.minedAt, start), lt(paymentObservations.minedAt, end))),
+    loadPilotCredits(undefined, periodKey),
   ])
   const wxdaiByUser = new Map<string, Map<string, number>>()
   for (const { payment, observation } of wxdaiRows) {
@@ -113,7 +115,7 @@ export async function getMemberContributionLeaderboard(viewerId: string, now = n
     amounts.set(payment.id, payment.amountMinorUnits)
     wxdaiByUser.set(payment.userId, amounts)
   }
-  const payingIds = new Set([...cardRows.map((row) => row.userId), ...wxdaiByUser.keys()])
+  const payingIds = new Set([...cardRows.map((row) => row.userId), ...wxdaiByUser.keys(), ...pilotCredits.keys()])
   if (!payingIds.size) return []
   const memberIds = await canonicalMemberIds([...payingIds])
   if (!memberIds.size) return []
@@ -138,6 +140,10 @@ export async function getMemberContributionLeaderboard(viewerId: string, now = n
   }
   return rankMemberContributions(members.map((row) => ({
     name: safeLeaderboardName(row.displayName),
-    amountMinor: countedContributionAmount([...(cardAmounts.get(row.id) ?? []), ...(wxdaiByUser.get(row.id)?.values() ?? [])]),
+    amountMinor: countedContributionAmount([
+      ...(cardAmounts.get(row.id) ?? []),
+      ...(wxdaiByUser.get(row.id)?.values() ?? []),
+      ...(pilotCredits.get(row.id)?.map((credit) => credit.amountMinor) ?? []),
+    ]),
   })))
 }

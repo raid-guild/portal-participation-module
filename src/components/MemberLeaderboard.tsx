@@ -29,7 +29,7 @@ export function MemberLeaderboard({ initialRows, isMember, periodKey }: Props) {
   }, [isMember, periodKey, refresh])
   return <main className="leaderboard-page">
     <Link className="text-action" href="/" prefetch={false}>← Dashboard</Link>
-    <div className="leaderboard-intro"><h1>Member contributions</h1><p>{periodKey} · Verified card and wxDAI contributions, up to $200 per member.</p></div>
+    <div className="leaderboard-intro"><h1>Member contributions</h1><p>{periodKey} · Verified contributions credited to this month, up to $200 per member.</p></div>
     {!isMember ? <section className="section-card"><h2>Verified members only</h2><p>This board is available to members with a currently verified Gnosis wallet and at least 100 RG shares.</p></section>
       : <section className="section-card leaderboard-board"><h2>This month</h2><p>Contributions appear after payment verification, before separate month-end treasury settlement and DAO share review. Ties share a rank. Payment details are private.</p>
         {rows.length ? <ol>{rows.map((row, index) => <li key={index}><span>{row.rank}</span><strong>{row.name}</strong><span>${(row.amountMinor / 100).toFixed(2)}</span></li>)}</ol>

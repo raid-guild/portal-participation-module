@@ -1,6 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { countableCardPrincipal, countedContributionAmount, latestCardEvidence, leaderboardPeriod, rankMemberContributions, safeLeaderboardName } from './service'
+import { getDatabase } from '../db/client'
+import { getLatestSuccessfulMembershipRun, getMembershipConfig } from '../dao/membership'
+import { daoMembershipSnapshots, users } from '../db/schema'
+import { loadPilotCredits } from '../payments/pilot-credit'
+import { countableCardPrincipal, countedContributionAmount, getMemberContributionLeaderboard, latestCardEvidence, leaderboardPeriod, rankMemberContributions, safeLeaderboardName } from './service'
+
+vi.mock('../db/client')
+vi.mock('../payments/pilot-credit')
+vi.mock('../dao/membership', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../dao/membership')>(),
+  getLatestSuccessfulMembershipRun: vi.fn(),
+  getMembershipConfig: vi.fn(),
+}))
 
 describe('member contribution leaderboard projection', () => {
   it('uses the UTC month, including at a local-time boundary', () => {
@@ -14,6 +26,48 @@ describe('member contribution leaderboard projection', () => {
     expect(countedContributionAmount([0, -2000])).toBe(0)
     // The public member board ranks actual money paid, not the uplifted share-credit quote.
     expect(countedContributionAmount([19400])).toBe(19400)
+  })
+
+  it('ranks a verified member whose only December contribution is a pilot credit without leaking receipt details', async () => {
+    const walletAddress = `0x${'a'.repeat(40)}`
+    const now = new Date('2026-12-08T00:00:00.000Z')
+    vi.mocked(getLatestSuccessfulMembershipRun).mockResolvedValue({
+      id: 'run', completedAt: now, cutoffBlockHash: 'hash', chainId: 100,
+      daoAddress: walletAddress, sharesTokenAddress: walletAddress, tokenDecimals: 18,
+      thresholdRaw: String(100n * 10n ** 18n),
+    } as NonNullable<Awaited<ReturnType<typeof getLatestSuccessfulMembershipRun>>>)
+    vi.mocked(getMembershipConfig).mockReturnValue({
+      daoAddress: walletAddress, sharesTokenAddress: walletAddress, thresholdShares: 100n,
+    } as ReturnType<typeof getMembershipConfig>)
+    vi.mocked(getDatabase).mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          const result = {
+            innerJoin: () => result,
+            where: async () => table === daoMembershipSnapshots
+              ? ['viewer', 'pilot-member'].map((userId) => ({
+                userId, eligible: true, balance: String(100n * 10n ** 18n),
+                snapshotAddress: walletAddress, walletAddress,
+              }))
+              : table === users ? [{ id: 'pilot-member', displayName: 'Member' }] : [],
+          }
+          return result
+        },
+      }),
+    } as unknown as ReturnType<typeof getDatabase>)
+    vi.mocked(loadPilotCredits).mockImplementation(async (_, period) => period === '2026-12'
+      ? new Map([['pilot-member', [{
+        id: 'pilot', pilotCreditId: 'pilot', rail: 'wxdai', amountMinor: 2000,
+        accountingPeriodKey: '2026-12', clearedAt: '2026-11-18T00:00:00.000Z', evidence: 'private-receipt',
+      }]]])
+      : new Map())
+
+    await expect(getMemberContributionLeaderboard('viewer', now)).resolves.toEqual([
+      { rank: 1, name: 'Member', amountMinor: 2000 },
+    ])
+    expect(loadPilotCredits).toHaveBeenCalledWith(undefined, '2026-12')
+    await expect(getMemberContributionLeaderboard('viewer', new Date('2026-11-30T00:00:00.000Z'))).resolves.toEqual([])
+    await expect(getMemberContributionLeaderboard('outsider', now)).rejects.toMatchObject({ status: 403 })
   })
 
   it('never uses email or wallet address as a display name', () => {
