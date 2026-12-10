@@ -25,6 +25,7 @@ import { TransferEvidenceError, verifyDirectWxDaiTransfer } from './verify-trans
 import { confirmedEvidenceException, FINALITY_RECHECK_DAYS, FINALITY_RECHECK_INTERVAL_MS } from './finality'
 import { lockMemberAllowance } from './monthly-allowance'
 import { interpretMemberWxdaiQuote } from './member-contribution-pricing'
+import { VERIFIED_REVERT_REASON } from './revert-state'
 
 export { validateTransferCall } from './verify-transfer'
 
@@ -160,6 +161,11 @@ export async function reconcilePaymentObservation(observationId: string) {
   if (!intent || !intent.expectedSender || !intent.tokenAddress || !intent.recipient || !intent.amountAtomic || !intent.expiresAt || !intent.chainId) {
     throw new PaymentValidationError('Payment intent has incomplete chain evidence.', 422)
   }
+  if (observation.status === 'rejected' && observation.lastError === VERIFIED_REVERT_REASON) {
+    const [saved] = await database.select({ id: payments.id }).from(payments).where(eq(payments.intentId, intent.id)).limit(1)
+    if (saved) throw new PaymentValidationError('This transaction requires manual review.', 422)
+    return { status: 'reverted' as const, confirmations: observation.confirmations }
+  }
   if (observation.status === 'rejected' || observation.status === 'needs_review') {
     throw new PaymentValidationError(observation.lastError ?? 'Transaction requires manual review.', 422)
   }
@@ -191,6 +197,39 @@ export async function reconcilePaymentObservation(observationId: string) {
     throw error
   }
   const now = new Date()
+  if (result.status === 'reverted') {
+    return database.transaction(async (transactionDb) => {
+      await lockUserPeriod(transactionDb, intent.userId, intent.periodKey)
+      const [latest] = await transactionDb.select().from(paymentObservations).where(eq(paymentObservations.id, observation.id)).limit(1)
+      const [saved] = await transactionDb.select().from(payments).where(eq(payments.intentId, intent.id)).limit(1)
+      if (!saved && latest?.status === 'rejected' && latest.lastError === VERIFIED_REVERT_REASON) {
+        return { status: 'reverted' as const, confirmations: latest.confirmations }
+      }
+      if (saved || latest?.status === 'confirmed' || latest?.status === 'needs_review' || latest?.status === 'rejected') {
+        if (latest?.status === 'confirmed' || saved) {
+          await transactionDb.update(paymentObservations).set({ status: 'needs_review', lastError: 'Previously credited transaction now appears reverted; manual chain review required.', updatedAt: now })
+            .where(eq(paymentObservations.id, observation.id))
+          if (saved?.status === 'confirmed') await transactionDb.update(payments).set({ status: 'failed', updatedAt: now }).where(eq(payments.id, saved.id))
+          await transactionDb.insert(auditEvents).values({
+            action: 'payment.chain_exception', actorType: 'system', entityType: 'payment_intent', entityId: intent.id,
+            details: { reason: 'Previously credited transaction now appears reverted', transactionHash: hash },
+          })
+        }
+        return { status: 'needs_review' as const, confirmations: result.confirmations }
+      }
+      await transactionDb.update(paymentObservations).set({
+        status: 'rejected', lastError: VERIFIED_REVERT_REASON, confirmations: result.confirmations,
+        blockNumber: result.blockNumber, blockHash: result.blockHash, minedAt: result.minedAt,
+        attemptCount: (latest?.attemptCount ?? 0) + 1, updatedAt: now,
+      }).where(eq(paymentObservations.id, observation.id))
+      await transactionDb.update(paymentIntents).set({ status: 'failed', updatedAt: now }).where(eq(paymentIntents.id, intent.id))
+      await transactionDb.insert(auditEvents).values({
+        action: 'payment.transfer_reverted', actorType: 'system', entityType: 'payment_intent', entityId: intent.id,
+        details: { transactionHash: hash, blockHash: result.blockHash, blockNumber: result.blockNumber.toString() },
+      })
+      return { status: 'reverted' as const, confirmations: result.confirmations }
+    })
+  }
   if (result.status !== 'confirmed') {
     if (observation.status === 'confirmed') {
       const exception = confirmedEvidenceException(observation, result)!

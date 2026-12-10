@@ -31,7 +31,7 @@ export class TransferEvidenceError extends Error {}
 
 export type TransferVerification =
   | { status: 'pending'; confirmations: 0 }
-  | { status: 'confirming' | 'confirmed'; confirmations: number; blockNumber: bigint; blockHash: Hash; minedAt: Date }
+  | { status: 'confirming' | 'confirmed' | 'reverted'; confirmations: number; blockNumber: bigint; blockHash: Hash; minedAt: Date }
 
 export async function verifyDirectWxDaiTransfer(
   reader: ChainReader,
@@ -53,7 +53,6 @@ export async function verifyDirectWxDaiTransfer(
     if (isNotFoundError(error)) return { status: 'pending', confirmations: 0 }
     throw error
   }
-  if (receipt.status !== 'success') throw new TransferEvidenceError('Transaction execution failed.')
   if (transaction.value !== 0n) throw new TransferEvidenceError('Native xDAI is not an accepted wxDAI payment.')
   validateTransferCall({
     expectedAmountAtomic: intent.amountAtomic,
@@ -64,18 +63,6 @@ export async function verifyDirectWxDaiTransfer(
     input: transaction.input,
     to: transaction.to,
   })
-
-  const expectedSender = getAddress(intent.expectedSender)
-  const expectedRecipient = getAddress(intent.recipient)
-  const expectedToken = getAddress(intent.tokenAddress)
-  const matchingLog = receipt.logs.some((log) => {
-    const from = topicAddress(log.topics[1])
-    const to = topicAddress(log.topics[2])
-    return log.topics[0]?.toLowerCase() === transferTopic &&
-      getAddress(log.address) === expectedToken && from === expectedSender && to === expectedRecipient &&
-      BigInt(log.data).toString() === intent.amountAtomic
-  })
-  if (!matchingLog) throw new TransferEvidenceError('Transaction has no matching wxDAI Transfer event.')
 
   const block = await reader.getBlock({ blockNumber: receipt.blockNumber })
   if (block.hash.toLowerCase() !== receipt.blockHash.toLowerCase() ||
@@ -92,6 +79,27 @@ export async function verifyDirectWxDaiTransfer(
   const head = await reader.getBlockNumber()
   if (head < receipt.blockNumber) throw new TransferEvidenceError('RPC head is behind the payment block.')
   const confirmations = Number(head - receipt.blockNumber + 1n)
+  if (receipt.status === 'reverted' && !transaction.blockHash) {
+    throw new TransferEvidenceError('Reverted transaction is missing canonical block evidence.')
+  }
+  if (receipt.status === 'reverted') return {
+    status: confirmations >= requiredConfirmations ? 'reverted' : 'confirming',
+    confirmations, blockNumber: receipt.blockNumber, blockHash: receipt.blockHash, minedAt,
+  }
+  if (receipt.status !== 'success') throw new TransferEvidenceError('Unknown transaction execution status.')
+
+  const expectedSender = getAddress(intent.expectedSender)
+  const expectedRecipient = getAddress(intent.recipient)
+  const expectedToken = getAddress(intent.tokenAddress)
+  const matchingLog = receipt.logs.some((log) => {
+    const from = topicAddress(log.topics[1])
+    const to = topicAddress(log.topics[2])
+    return log.topics[0]?.toLowerCase() === transferTopic &&
+      getAddress(log.address) === expectedToken && from === expectedSender && to === expectedRecipient &&
+      BigInt(log.data).toString() === intent.amountAtomic
+  })
+  if (!matchingLog) throw new TransferEvidenceError('Transaction has no matching wxDAI Transfer event.')
+
   return {
     status: confirmations >= requiredConfirmations ? 'confirmed' : 'confirming',
     confirmations,

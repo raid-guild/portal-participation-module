@@ -17,5 +17,6 @@ export function selectCheckoutRecovery(items: CheckoutHistoryCandidate[]) {
       item.transactionHash && ['pending', 'confirming', 'observed'].includes(item.status)) ?? null,
     reviewObservation: items.find((item) =>
       item.transactionHash && ['needs_review', 'rejected'].includes(item.status)) ?? null,
+    revertedObservation: items.find((item) => item.transactionHash && item.status === 'reverted') ?? null,
   }
 }

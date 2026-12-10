@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDatabase } from '../db/client'
 import { paymentIntents, paymentObservations, payments } from '../db/schema'
 import { interpretMemberWxdaiQuote, verifiedMemberWxdaiQuote } from './member-contribution-pricing'
+import { VERIFIED_REVERT_REASON } from './revert-state'
 
 export type PaymentHistoryItem = {
   id: string
@@ -47,7 +48,9 @@ export async function getPaymentHistory(userId: string): Promise<PaymentHistoryI
       shareCreditMinorUnits: quote?.shareCreditMinorUnits ?? intent.amountMinorUnits,
       currency: intent.currency,
       asset: 'wxDAI',
-      status: observation?.status === 'needs_review' || observation?.status === 'rejected'
+      status: observation?.status === 'rejected' && observation.lastError === VERIFIED_REVERT_REASON && !payment
+        ? 'reverted'
+        : observation?.status === 'needs_review' || observation?.status === 'rejected'
         ? observation.status
         : payment?.status ?? observation?.status ?? (intent.expiresAt && intent.expiresAt <= now ? 'expired' : intent.status),
       transactionHash: payment?.transactionHash ?? observation?.transactionHash ?? null,

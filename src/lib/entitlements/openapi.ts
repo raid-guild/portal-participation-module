@@ -120,7 +120,7 @@ export function createOpenApiDocument() {
           operationId: 'confirmStablecoinPayment',
           responses: {
             '200': { description: 'Payment independently verified and confirmed' },
-            '202': { description: 'Transaction pending or below confirmation threshold' },
+            '202': { description: 'Transaction pending or below confirmation threshold, or a finalized exact reverted transfer with no payment credit' },
             '401': { description: 'No valid browser session' },
             '422': { description: 'Transaction does not exactly match the intent' },
           },
@@ -132,7 +132,7 @@ export function createOpenApiDocument() {
         get: {
           operationId: 'getOwnPaymentHistory',
           responses: {
-            '200': { description: 'Own wxDAI intents, observations, and verified payment receipts with actual paid amount and pre-cap share credit when quoted' },
+            '200': { description: 'Own wxDAI intents, observations, verified payment receipts, and finalized reverted transfer status, with actual paid amount and pre-cap share credit when quoted' },
             '401': { description: 'No valid browser session' },
           },
           security: [{ sessionCookie: [] }],

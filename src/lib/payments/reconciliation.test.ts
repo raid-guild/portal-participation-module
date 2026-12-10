@@ -24,10 +24,10 @@ const transferData = encodeFunctionData({
   functionName: 'transfer', args: [treasury, amount],
 })
 
-function fixture(options: { reorg?: boolean; rpcError?: boolean; missingReceipt?: boolean } = {}) {
+function fixture(options: { reorg?: boolean; rpcError?: boolean; missingReceipt?: boolean; reverted?: boolean; unpaid?: boolean } = {}) {
   const observation = {
     id: 'observation', intentId: 'intent', chainId: 100, transactionHash: hash,
-    status: 'confirmed', confirmations: 12, blockNumber: 100n,
+    status: options.unpaid ? 'confirming' : 'confirmed', confirmations: 12, blockNumber: 100n,
     blockHash: options.reorg ? oldBlockHash : currentBlockHash,
     minedAt: new Date('2026-11-18T02:27:10Z'), attemptCount: 1,
   }
@@ -42,7 +42,7 @@ function fixture(options: { reorg?: boolean; rpcError?: boolean; missingReceipt?
   const inserts: Array<{ table: unknown; values: Record<string, unknown> }> = []
   const database = {
     select: (fields?: unknown) => ({ from: (table: unknown) => ({ where: () => ({
-      limit: async () => table === paymentObservations ? [observation] : table === paymentIntents ? [intent] : table === payments ? [payment] : [],
+      limit: async () => table === paymentObservations ? [observation] : table === paymentIntents ? [intent] : table === payments ? (options.unpaid ? [] : [payment]) : [],
       orderBy: () => ({ limit: async () => fields ? [{ id: observation.id }] : [] }),
     }) }) }),
     update: (table: unknown) => ({ set: (values: Record<string, unknown>) => ({ where: async () => {
@@ -58,8 +58,8 @@ function fixture(options: { reorg?: boolean; rpcError?: boolean; missingReceipt?
   mocks.client = {
     getChainId: async () => { if (options.rpcError) throw new Error('RPC unavailable'); return 100 },
     getTransaction: async () => ({ from: sender, to: token, input: transferData, value: 0n, blockHash: currentBlockHash }),
-    getTransactionReceipt: async () => { if (options.missingReceipt) throw new Error('not indexed'); return { status: 'success', blockNumber: 100n, blockHash: currentBlockHash,
-      logs: [{ address: token, topics: [
+    getTransactionReceipt: async () => { if (options.missingReceipt) throw new Error('not indexed'); return { status: options.reverted ? 'reverted' : 'success', blockNumber: 100n, blockHash: currentBlockHash,
+      logs: options.reverted ? [] : [{ address: token, topics: [
         '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
         topicAddress(sender), topicAddress(treasury),
       ], data: `0x${amount.toString(16)}` }],
@@ -79,6 +79,24 @@ describe('durable payment reconciliation', () => {
     expect(result).toEqual({ confirmations: 12, status: 'confirmed' })
     expect(state.updates).toContainEqual(expect.objectContaining({ table: paymentObservations, values: expect.objectContaining({ confirmations: 12, nextAttemptAt: expect.any(Date) }) }))
     expect(state.inserts.filter((item) => item.table === payments)).toHaveLength(0)
+  })
+
+  it('marks only a canonical uncredited failed call as safe to retry with a fresh intent', async () => {
+    const state = fixture({ reverted: true, unpaid: true })
+    const result = await reconcilePaymentObservation('observation')
+    expect(result).toMatchObject({ status: 'reverted', confirmations: 12 })
+    expect(state.observation.status).toBe('rejected')
+    expect(state.updates).toContainEqual(expect.objectContaining({ table: paymentIntents, values: expect.objectContaining({ status: 'failed' }) }))
+    expect(state.inserts.filter((item) => item.table === payments)).toHaveLength(0)
+    expect((await reconcilePaymentObservation('observation')).status).toBe('reverted')
+  })
+
+  it('keeps a formerly credited transaction under manual review if it now appears reverted', async () => {
+    const state = fixture({ reverted: true })
+    expect((await reconcilePaymentObservation('observation')).status).toBe('needs_review')
+    expect(state.payment.status).toBe('failed')
+    expect(state.observation.status).toBe('needs_review')
+    expect(state.inserts).toContainEqual(expect.objectContaining({ table: auditEvents, values: expect.objectContaining({ action: 'payment.chain_exception' }) }))
   })
 
   it('excludes a reorged payment from share-review eligibility and retains audit evidence', async () => {

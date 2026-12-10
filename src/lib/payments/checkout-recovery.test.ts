@@ -24,4 +24,11 @@ describe('checkout refresh recovery', () => {
     expect(state.activeObservation).toBeNull()
     expect(state.reviewObservation?.status).toBe('needs_review')
   })
+
+  it('restores only a trusted finalized revert as a retryable terminal state', () => {
+    const state = selectCheckoutRecovery([{ ...base, status: 'reverted', transactionHash: `0x${'aa'.repeat(32)}` }])
+    expect(state.activeObservation).toBeNull()
+    expect(state.reviewObservation).toBeNull()
+    expect(state.revertedObservation?.status).toBe('reverted')
+  })
 })

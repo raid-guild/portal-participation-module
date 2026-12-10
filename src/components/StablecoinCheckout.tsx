@@ -2,7 +2,7 @@
 
 import { ArrowLeft, CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, TriangleAlert, Wallet } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { encodeFunctionData, getAddress, parseAbi } from 'viem'
 
@@ -10,6 +10,7 @@ import { MEMBER_SUBSCRIPTION_SHARE_PRICE_USD } from '@/lib/domain/participation'
 import type { ParticipationClass } from '@/lib/domain/participation'
 import { classifyCheckoutConfirmation } from '@/lib/payments/checkout-confirmation'
 import { selectCheckoutRecovery } from '@/lib/payments/checkout-recovery'
+import { preflightWxdaiTransfer, WxdaiPreflightError } from '@/lib/payments/wxdai-preflight'
 
 import { StatusPill } from './StatusPill'
 
@@ -41,12 +42,13 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
   const [account, setAccount] = useState('')
   const [transactionHash, setTransactionHash] = useState('')
   const [recoveryHash, setRecoveryHash] = useState('')
-  const [status, setStatus] = useState<'idle' | 'preparing' | 'ready' | 'signing' | 'confirming' | 'confirmed' | 'needs_review'>('idle')
+  const [status, setStatus] = useState<'idle' | 'preparing' | 'ready' | 'checking' | 'signing' | 'confirming' | 'confirmed' | 'needs_review' | 'reverted'>('idle')
   const [confirmations, setConfirmations] = useState(0)
   const [required, setRequired] = useState(12)
   const [trackingIntentId, setTrackingIntentId] = useState('')
   const [recoverableIntents, setRecoverableIntents] = useState<Array<{ id: string; createdAt: string; amountMinorUnits: number; shareCreditMinorUnits?: number }>>([])
   const [error, setError] = useState('')
+  const transferInFlight = useRef(false)
   const shares = isMember ? (intent?.shareCreditMinorUnits ?? amount * 100) / 100 / MEMBER_SUBSCRIPTION_SHARE_PRICE_USD : 0
   const quotedPaidMinor = intent?.amountMinorUnits ?? amount * 100
 
@@ -65,6 +67,10 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
           setTransactionHash(exception.transactionHash ?? '')
           setStatus('needs_review')
           setError('Payment requires admin reconciliation. Do not send another transfer.')
+        } else if (recovery.revertedObservation) {
+          setTrackingIntentId(recovery.revertedObservation.id)
+          setTransactionHash(recovery.revertedObservation.transactionHash ?? '')
+          setStatus('reverted')
         }
         return
       }
@@ -94,6 +100,7 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
           setStatus('needs_review')
           return
         }
+        if (nextStatus === 'reverted') { setStatus('reverted'); router.refresh(); return }
         if (!response.ok) { setError(body.error ?? 'Payment verification will retry.'); return }
         setConfirmations(body.confirmations ?? 0)
         setRequired(body.requiredConfirmations ?? 12)
@@ -135,11 +142,15 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
   }
 
   async function sendTransfer() {
-    if (!intent || !account) return
+    if (!intent || !account || status !== 'ready' || transferInFlight.current) return
+    transferInFlight.current = true
     setError('')
-    setStatus('signing')
+    setStatus('checking')
     try {
-      const hash = await browserProvider().request({
+      const provider = browserProvider()
+      await preflightWxdaiTransfer(provider, intent)
+      setStatus('signing')
+      const hash = await provider.request({
         method: 'eth_sendTransaction',
         params: [{
           data: encodeFunctionData({
@@ -157,8 +168,14 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
       setStatus('confirming')
       await verify(intent.id, hash)
     } catch (cause) {
-      setStatus('ready')
+      if (cause instanceof WxdaiPreflightError && cause.message.includes('expired')) {
+        setIntent(null)
+        setAccount('')
+        setStatus('idle')
+      } else setStatus('ready')
       setError(cause instanceof Error ? cause.message : 'Wallet transaction was not submitted.')
+    } finally {
+      transferInFlight.current = false
     }
   }
 
@@ -177,6 +194,12 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
         setTransactionHash(hash)
         setStatus('needs_review')
         setError(body.error ?? 'Payment requires admin reconciliation. Do not send another transfer.')
+        return
+      }
+      if (nextStatus === 'reverted') {
+        setTransactionHash(hash)
+        setStatus('reverted')
+        router.refresh()
         return
       }
       if (!response.ok) throw new Error(body.error ?? 'Unable to verify transaction.')
@@ -201,7 +224,7 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
       <Link className="back-link" href="/"><ArrowLeft size={15} /> Return to participation dashboard</Link>
       <section className="web3-checkout-hero">
         <div><span className="eyebrow">Optional member contribution</span><h1>Pay with wxDAI</h1><p>Send this month&apos;s optional member contribution directly to the RaidGuild treasury on Gnosis Chain.</p></div>
-        <StatusPill tone={status === 'confirmed' ? 'good' : status === 'needs_review' ? 'warning' : 'signal'}>{status === 'confirmed' ? 'Payment verified' : status === 'needs_review' ? 'Admin review needed' : 'Non-custodial transfer'}</StatusPill>
+        <StatusPill tone={status === 'confirmed' ? 'good' : status === 'needs_review' || status === 'reverted' ? 'warning' : 'signal'}>{status === 'confirmed' ? 'Payment verified' : status === 'needs_review' ? 'Admin review needed' : status === 'reverted' ? 'Transfer reverted' : 'Non-custodial transfer'}</StatusPill>
       </section>
 
       <section className="web3-grid">
@@ -218,8 +241,11 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
         <article className="section-card web3-wallet-card">
           <div className="section-heading"><div><span className="eyebrow">Portal-verified payer</span><h2>{account ? shorten(account) : 'Connect your wallet'}</h2></div><Wallet size={25} /></div>
           <p>The connected address must match the verified wallet supplied by Portal. The server validates it again from the transaction.</p>
+          <p className="fine-print">This checkout accepts wxDAI, not native xDAI. Have xDAI? Open <a href="https://www.wrapeth.com/" target="_blank" rel="noopener noreferrer">Wrap Eth <ExternalLink size={13} aria-hidden="true" /></a>, select Gnosis Chain, and wrap enough for your quote. Leave some native xDAI for gas, then return to checkout.</p>
           {!intent && status !== 'needs_review' ? <button className="button button--primary" disabled={status === 'preparing'} onClick={prepare} type="button"><Wallet size={16} /> {status === 'preparing' ? 'Preparing…' : 'Connect and prepare'}</button> : null}
           {intent && status === 'ready' ? <button className="button button--primary" onClick={sendTransfer} type="button">Send {(intent.amountMinorUnits / 100).toFixed(2)} wxDAI</button> : null}
+          {status === 'checking' ? <p><RefreshCw className="spin-icon" size={18} /> Checking your wallet and exact wxDAI balance…</p> : null}
+          {status === 'reverted' ? <button className="button button--outline" type="button" onClick={() => { setIntent(null); setAccount(''); setTransactionHash(''); setStatus('idle'); setError('') }}>Prepare a new transfer</button> : null}
           {status === 'signing' ? <p><RefreshCw className="spin-icon" size={18} /> Confirm the transfer in your wallet.</p> : null}
           {error ? <div className="transaction-gate"><TriangleAlert size={18} /> {error}</div> : null}
         </article>
@@ -230,9 +256,10 @@ export function StablecoinCheckout({ initialAmount, participationClass }: { init
         {status === 'confirming' ? <div className="transaction-simulation"><span><RefreshCw className="spin-icon" size={20} /><strong>Confirming on Gnosis</strong></span><p>{confirmations} of {required} confirmations. This page checks automatically; the server worker can continue after you leave.</p><button className="button button--primary" onClick={() => verify(trackingIntentId, transactionHash)} type="button">Check now</button>{transactionHash ? <a className="text-action" href={`https://gnosisscan.io/tx/${transactionHash}`} rel="noreferrer" target="_blank">View transaction <ExternalLink size={15} /></a> : null}</div> : null}
         {status === 'confirmed' ? <div className="verified-receipt"><CheckCircle2 size={32} /><span><strong>Payment independently verified</strong><small>This record can be reviewed for a manual DAO share proposal. No shares are issued by this payment.</small></span><Link className="text-action" href="/">Return to dashboard</Link></div> : null}
         {status === 'needs_review' ? <div className="transaction-gate"><TriangleAlert size={18} /><span>Verification found a payment exception. Do not submit another transfer. Contact a RaidGuild app admin with your transaction hash; no shares will be proposed while this is under review.</span></div> : null}
+        {status === 'reverted' ? <div className="transaction-gate"><TriangleAlert size={18} /><span>Transfer reverted on Gnosis. No contribution was received; only gas was spent. Check your wxDAI balance, then prepare a new transfer if you still want to contribute.</span></div> : null}
         {transactionHash && status === 'idle' ? <button className="button button--primary" onClick={() => verify(trackingIntentId, transactionHash)} type="button">Retry verification</button> : null}
         {recoverableIntents.length > 0 && !transactionHash && status === 'idle' ? <div className="transaction-simulation"><p>Already sent wxDAI? Select the original intent and paste the Gnosis transaction hash. Only an exact, in-window transfer can be credited.</p><label htmlFor="recovery-intent">Original payment intent</label><select id="recovery-intent" onChange={(event) => setTrackingIntentId(event.target.value)} value={trackingIntentId}>{recoverableIntents.map((item) => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString()} · {(item.amountMinorUnits / 100).toFixed(2)} wxDAI · ${((item.shareCreditMinorUnits ?? item.amountMinorUnits) / 100).toFixed(2)} pre-cap credit</option>)}</select><label htmlFor="recovery-hash">Transaction hash</label><input id="recovery-hash" onChange={(event) => setRecoveryHash(event.target.value.trim())} placeholder="0x…" value={recoveryHash} /><button className="button button--primary" onClick={recoverSubmittedTransfer} type="button">Verify existing transfer</button></div> : null}
-        {status === 'idle' || status === 'preparing' || status === 'ready' || status === 'signing' ? <p>Prepare the intent and approve the exact wxDAI transfer. The app cannot move funds without your wallet signature.</p> : null}
+        {status === 'idle' || status === 'preparing' || status === 'ready' || status === 'checking' || status === 'signing' ? <p>Prepare the intent and approve the exact wxDAI transfer. The app cannot move funds without your wallet signature.</p> : null}
       </section>
     </main>
   )

@@ -29,5 +29,6 @@ describe('post-confirmation protection', () => {
     expect(classifyCheckoutConfirmation(202, 'needs_review')).toBe('needs_review')
     expect(classifyCheckoutConfirmation(202, 'confirming')).toBe('confirming')
     expect(classifyCheckoutConfirmation(200, 'confirmed')).toBe('confirmed')
+    expect(classifyCheckoutConfirmation(202, 'reverted')).toBe('reverted')
   })
 })

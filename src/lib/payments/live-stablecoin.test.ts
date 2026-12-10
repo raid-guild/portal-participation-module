@@ -60,6 +60,20 @@ describe('live wxDAI transfer validation', () => {
       .toMatchObject({ status: 'confirmed', confirmations: 12, blockHash })
   })
 
+  it('recognizes only the exact canonical reverted call after the confirmation threshold', async () => {
+    const failed = { ...receipt, status: 'reverted', logs: [] }
+    await expect(verifyDirectWxDaiTransfer(reader({ receipt: failed, head: 110n }), hash, intent, 12))
+      .resolves.toMatchObject({ status: 'confirming', confirmations: 11 })
+    await expect(verifyDirectWxDaiTransfer(reader({ receipt: failed }), hash, intent, 12))
+      .resolves.toMatchObject({ status: 'reverted', confirmations: 12, blockHash })
+    await expect(verifyDirectWxDaiTransfer(reader({ receipt: failed, transaction: { ...transaction, from: treasury } }), hash, intent, 12))
+      .rejects.toThrow('sender')
+    await expect(verifyDirectWxDaiTransfer(reader({ receipt: failed, transaction: { ...transaction, blockHash: null } }), hash, intent, 12))
+      .rejects.toThrow('canonical block evidence')
+    await expect(verifyDirectWxDaiTransfer(reader({ receipt: failed, transaction: { ...transaction, value: amount } }), hash, intent, 12))
+      .rejects.toThrow('Native xDAI')
+  })
+
   it('verifies the exact discounted quote without repricing outstanding full-price transfers', async () => {
     const fullPrice = quoteMemberWxdai('member_share_200', false)
     const discounted = quoteMemberWxdai('member_share_200', true)
